@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Company>Wilderness Labs, Inc</Company>
+    <Authors>Wilderness Labs, Inc</Authors>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Meadow.Linux\Meadow.Linux.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!--
+      The Grove relay driver package ships against Meadow.Contracts / Meadow.Foundation 2.5.0,
+      but this repository builds Meadow.Core and Meadow.Linux from source as assembly version
+      1.0.0.0. Reference only the driver assembly from the centrally versioned package and let
+      Program.cs redirect its 2.5.0.0 assembly references to the local core assemblies.
+    -->
+    <PackageReference Include="Meadow.Foundation.Grove.Relays.4-ChannelSpdtRelay" ExcludeAssets="all" GeneratePathProperty="true" />
+    <Reference Include="4-ChannelSpdtRelay">
+      <HintPath>$(PkgMeadow_Foundation_Grove_Relays_4-ChannelSpdtRelay)\lib\netstandard2.1\4-ChannelSpdtRelay.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="app.config.yaml">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="Assets\**\*">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+</Project>

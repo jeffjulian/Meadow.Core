@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Deploy · UNO Q Relay Matrix</title>
+    <meta name="description" content="Deploy the Arduino UNO Q Qwiic relay and LED matrix sample from a Windows host: publish, stage, compile, flash, and run.">
+    <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="index.html">
+                <span class="brand-mark" aria-hidden="true">MQ</span>
+                <span class="brand-text">
+                    <span class="brand-title">Meadow Linux · Arduino UNO Q</span>
+                    <span class="brand-subtitle">Relay matrix how-to</span>
+                </span>
+            </a>
+            <nav class="main-nav" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html" aria-current="page">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </header>
+
+    <section class="hero small">
+        <div class="hero-inner">
+            <span class="eyebrow">Host to board · one command</span>
+            <h1>Deploy the relay sample and companion sketch</h1>
+            <p class="lead">
+                The PowerShell script does the repetitive work from your Windows development machine: publish the
+                .NET app, copy the full output to the UNO Q, compile and flash the MCU sketch, and run the relay
+                cycle inside the board's Arduino app container.
+            </p>
+        </div>
+    </section>
+
+    <div class="page-shell">
+        <aside class="toc" aria-label="On this page">
+            <h2>On this page</h2>
+            <ul>
+                <li><a href="#before-you-start">Before you start</a></li>
+                <li><a href="#quick-start">Quick start</a></li>
+                <li><a href="#options">Options and defaults</a></li>
+                <li><a href="#what-the-script-does">What the script does</a></li>
+                <li><a href="#progress-output">What progress looks like</a></li>
+                <li><a href="#verify">Verify the deploy</a></li>
+                <li><a href="#manual-path">Manual commands</a></li>
+                <li><a href="#deploy-rules">Rules that prevent broken deploys</a></li>
+            </ul>
+        </aside>
+
+        <main class="content" id="main">
+            <section id="before-you-start">
+                <h2>Before you start</h2>
+                <p class="lede">
+                    You need a working SSH path to the board, a host with the .NET SDK, and a board that has the
+                    Arduino Router, Docker, Arduino CLI, and OpenOCD already installed. The script checks its
+                    host-side inputs and stops early if the SSH key or required commands are missing.
+                </p>
+
+                <div class="card-grid">
+                    <article class="card">
+                        <div class="card-icon wide">HOST</div>
+                        <h3>Windows development machine</h3>
+                        <ul>
+                            <li>PowerShell with <code>ssh</code>, <code>scp</code>, and <code>dotnet</code> on <code>PATH</code>.</li>
+                            <li>SSH key access to the board as the <code>arduino</code> user.</li>
+                            <li>The default key path is <code>$env:USERPROFILE\.ssh\unoq02_ed25519</code>.</li>
+                        </ul>
+                    </article>
+                    <article class="card orange">
+                        <div class="card-icon wide">BOARD</div>
+                        <h3>Arduino UNO Q running Linux</h3>
+                        <ul>
+                            <li><code>arduino-router</code> is installed and active.</li>
+                            <li>Docker can run the <code>python-apps-base</code> container image already present on the board.</li>
+                            <li><code>arduino-cli</code> has the <code>arduino:zephyr</code> UNO Q core; the sketch's <code>sketch.yaml</code> pins the library versions.</li>
+                            <li>OpenOCD is at <code>/opt/openocd/bin/openocd</code> and the <code>arduino</code> user can read/write <code>/dev/gpiochip1</code> (via the <code>gpiod</code> group).</li>
+                            <li>A Grove 4-Channel SPDT Relay is connected to the <strong>Qwiic</strong> connector at I2C address <code>0x11</code> (verified board firmware version <code>1</code>).</li>
+                        </ul>
+                    </article>
+                </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Do not fix socket permissions with chmod 666</span>
+                    <p>
+                        On the verified board, <code>/var/run/arduino-router.sock</code> is
+                        <code>root:arduino-router</code> mode <code>0660</code>, and the host <code>arduino</code>
+                        user is not in the <code>arduino-router</code> group. The deploy script works around this
+                        at runtime with a root container and bind mounts; it does not change socket permissions or
+                        product code. Keep it that way.
+                    </p>
+                </div>
+            </section>
+
+            <section id="quick-start">
+                <h2>Quick start</h2>
+                <p>
+                    Run the commands from the repository root. The first command performs the full flow: publish
+                    the .NET app, compile the companion sketch on the device, flash the MCU, and run the relay
+                    cycle. The second command skips sketch deployment when the companion sketch is already
+                    running and shortens the hold for a quick smoke test.
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>PowerShell · repository root</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code># Full deployment: publish, compile/flash the companion sketch, and run the relay cycle
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1
+
+# App-only smoke test when the companion sketch is already deployed
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1</code></pre>
+                </div>
+
+                <div class="callout success">
+                    <span class="callout-title">First time? Use a short hold</span>
+                    <p>
+                        The default hold is 5 seconds per channel (20 seconds total). Start with
+                        <code>-HoldSeconds 1</code> while you confirm the full path works. Once the sample exits
+                        with <code>RELAY_MATRIX_EXIT=0</code>, rerun with the default timing so you have time to
+                        watch relays 1–4 and their matching digits.
+                    </p>
+                </div>
+            </section>
+
+            <section id="options">
+                <h2>Options and defaults</h2>
+                <p>
+                    All parameters have defaults for the verified <code>UNOQ02</code> setup. Override only what
+                    differs on your machine or board.
+                </p>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Parameter</th>
+                                <th>Default</th>
+                                <th>What it controls</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>-Device</code></td>
+                                <td><code>UNOQ02</code></td>
+                                <td>SSH host name or IP address of the UNO Q.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-User</code></td>
+                                <td><code>arduino</code></td>
+                                <td>SSH user on the UNO Q.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-IdentityFile</code></td>
+                                <td><code>$env:USERPROFILE\.ssh\unoq02_ed25519</code></td>
+                                <td>Private key used by <code>ssh</code> and <code>scp</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-RelayAddress</code></td>
+                                <td><code>17</code> (<code>0x11</code>)</td>
+                                <td>7-bit I2C address (<code>1..127</code>) passed to the app as <code>MEADOW_RELAY_I2C_ADDRESS</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-HoldSeconds</code></td>
+                                <td><code>5</code></td>
+                                <td>Hold duration per relay channel, <code>0.0..3600.0</code> seconds. Default cycle is 20 seconds.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-SkipSketchDeploy</code></td>
+                                <td>off</td>
+                                <td>Skip sketch staging, compilation, flashing, and the post-flash wait. Publish and run the .NET app only.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-PostFlashDelaySeconds</code></td>
+                                <td><code>6</code></td>
+                                <td>Seconds to wait after flashing for the MCU sketch and router to settle, <code>0..120</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-RemoteRoot</code></td>
+                                <td><code>/home/arduino/meadow_deploy</code></td>
+                                <td>Remote staging root for the app, sketch source, sketch build output, and run log.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-ContainerImage</code></td>
+                                <td><code>ghcr.io/arduino/app-bricks/python-apps-base:0.14.1</code></td>
+                                <td>Container image used to run the published app.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-CleanRemote</code></td>
+                                <td>off</td>
+                                <td>Remove the remote staging directory after a successful run.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-OpenOcd</code>, <code>-OpenOcdDir</code>, <code>-OpenOcdConfig</code></td>
+                                <td><code>/opt/openocd/bin/openocd</code>, <code>/opt/openocd</code>, <code>openocd_gpiod.cfg</code></td>
+                                <td>OpenOCD executable, scripts directory, and board config used for flashing.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-Dotnet</code></td>
+                                <td><code>dotnet</code></td>
+                                <td>Host .NET executable used for <code>dotnet publish</code>.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="what-the-script-does">
+                <h2>What the script does</h2>
+                <p>
+                    The script is deliberately explicit. It stages the whole publish output, uses the official
+                    OpenOCD flash config, and reports each phase before it starts.
+                </p>
+
+                <ol class="steps">
+                    <li>
+                        <strong>Publish locally</strong>
+                        Removes the previous temporary publish directory and runs
+                        <code>dotnet publish -c Release</code> for
+                        <code>ArduinoUnoQRelayMatrix.csproj</code>. The output contains the app DLL,
+                        <code>ArduinoUnoQRelayMatrix.deps.json</code>, <code>System.Text.Json.dll</code>, runtime
+                        configuration, <code>app.config.yaml</code>, <code>Assets/</code>, and
+                        <code>4-ChannelSpdtRelay.dll</code> beside the local <code>1.0.0.0</code> Meadow core
+                        assemblies.
+                    </li>
+                    <li>
+                        <strong>Prepare the remote staging root</strong>
+                        Creates <code>/home/arduino/meadow_deploy</code> and removes the previous staged app and
+                        run log. In a full deploy it also removes the previous companion sketch source and
+                        sketch build directory.
+                    </li>
+                    <li>
+                        <strong>Copy the complete publish folder</strong>
+                        Uses <code>scp</code> to copy everything to
+                        <code>/home/arduino/meadow_deploy/relay-matrix</code>. Copying the folder as a unit keeps
+                        the DLLs, <code>.deps.json</code>, native assets, and asset files together.
+                    </li>
+                    <li>
+                        <strong>Stage and compile the companion sketch</strong>
+                        Unless <code>-SkipSketchDeploy</code> is set, copies the sketch folder to
+                        <code>/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge</code> and runs
+                        <code>arduino-cli compile --profile default --build-path /home/arduino/meadow_deploy/sketch-build</code>
+                        on the UNO Q. The folder name matches the <code>.ino</code> file name, which Arduino
+                        build tools require.
+                    </li>
+                    <li>
+                        <strong>Flash the MCU with OpenOCD</strong>
+                        Finds the installed Zephyr core, its loader ELF, and its
+                        <code>flash_sketch.cfg</code>. Runs OpenOCD with
+                        <code>openocd_gpiod.cfg</code>, the loader, the sketch binary, and
+                        <code>flash_sketch.cfg</code>, which places the sketch at <code>0x8100000</code> and
+                        resets/resumes the MCU.
+                    </li>
+                    <li>
+                        <strong>Wait for the MCU and router</strong>
+                        Waits <code>-PostFlashDelaySeconds</code> (default 6) before asking the sample to run.
+                    </li>
+                    <li>
+                        <strong>Run the sample in the app container</strong>
+                        Starts <code>docker run --rm --privileged --user 0:0</code> with read-only bind mounts
+                        for the device tree, router socket, .NET runtime, <code>ip</code>, host ARM64 libraries,
+                        and staged app. It passes <code>MEADOW_RELAY_HOLD_SECONDS</code> and
+                        <code>MEADOW_RELAY_I2C_ADDRESS</code>, captures output to
+                        <code>/home/arduino/meadow_deploy/relay-matrix-run.log</code>, prints it, and reports
+                        <code>RELAY_MATRIX_EXIT=0</code> on success.
+                    </li>
+                    <li>
+                        <strong>Optional cleanup</strong>
+                        With <code>-CleanRemote</code>, removes the remote staging directory only after a
+                        successful run.
+                    </li>
+                </ol>
+
+                <div class="callout">
+                    <span class="callout-title">Why a root container?</span>
+                    <p>
+                        The host <code>arduino</code> user does not have access to the
+                        <code>root:arduino-router</code> socket on the verified board. The runtime container
+                        runs as root so it can open the socket bind mount. This is a deployment detail, not a
+                        change to socket ownership or product behavior.
+                    </p>
+                </div>
+            </section>
+
+            <section id="progress-output">
+                <h2>What progress looks like</h2>
+                <p>
+                    The script prints a timestamped, numbered step banner before each phase, a short detail line
+                    explaining what will happen and whether it can be slow, and a completion line after the
+                    phase finishes. The final line reports total elapsed time and the remote log path.
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>Example progress output</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>[12:02:13] Step 1: Publishing relay matrix sample locally
+    Configuration: Release; relay address: 0x11; hold per channel: 5 s; output: C:\Users\you\AppData\Local\Temp\meadow-unoq-relay-matrix-publish
+    Running dotnet publish (output streams below)...
+    Publish completed: ...
+[12:02:35] Step 2: Preparing remote staging directory on UNOQ02:/home/arduino/meadow_deploy
+    Removing the previous staged app, run log, companion sketch source, and sketch build directory.
+    Remote staging directory is ready.
+[12:02:36] Step 3: Staging published sample to UNOQ02:/home/arduino/meadow_deploy/relay-matrix
+    Copying 78 files (20.1 MB) with scp, including deps.json, runtime assets, app.config.yaml, Assets/, and the Grove relay driver. The transfer may appear silent for up to a minute.
+    Published sample staged.
+[12:03:04] Step 4: Staging companion sketch to UNOQ02:/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge
+    Copying ...\companion\ArduinoUnoQMeadowBridge with scp.
+    Companion sketch staged.
+[12:03:05] Step 5: Compiling companion sketch on UNOQ02 with arduino-cli
+    Profile: default; build path: /home/arduino/meadow_deploy/sketch-build. Compilation can take a few minutes; wait for the next step message after the compiler output.
+    Companion sketch compiled successfully.
+[12:04:44] Step 6: Flashing companion sketch to the STM32 MCU on UNOQ02 via OpenOCD
+    Verifies or writes the Zephyr loader and the sketch at 0x8100000 using flash_sketch.cfg, then resets and resumes the MCU. Wait for OpenOCD to print 'shutdown command invoked'.
+    OpenOCD flash/reset completed.
+[12:04:52] Step 7: Waiting for the MCU sketch and Arduino Router to become ready
+    Waiting 6 seconds before running the sample.
+    Post-flash wait complete.
+[12:04:59] Step 8: Running relay matrix sample on UNOQ02
+    Container output is captured to UNOQ02:/home/arduino/meadow_deploy/relay-matrix-run.log and printed when the container exits. Expected wait: up to 80 seconds (four channels at 5 s plus startup and cleanup).
+    ...
+    RELAY_MATRIX_EXIT=0
+    Sample run completed with exit code 0.
+
+Relay matrix test succeeded in 170.1 seconds. Remote log: UNOQ02:/home/arduino/meadow_deploy/relay-matrix-run.log</code></pre>
+                </div>
+
+                <p class="small muted">
+                    Exact file counts, sizes, and timings vary. The important thing is that each step has a
+                    “before” message so a quiet <code>scp</code> transfer or slow
+                    <code>arduino-cli compile</code> does not look like a frozen terminal.
+                </p>
+            </section>
+
+            <section id="verify">
+                <h2>Verify the deploy</h2>
+                <p>
+                    A successful script exit means the sample ran and reported exit code 0. To confirm the
+                    details, inspect the remote log, then check the physical relay board and panel on an
+                    observed setup.
+                </p>
+
+                <div class="card-grid">
+                    <article class="card">
+                        <div class="card-icon">LOG</div>
+                        <h3>Read the remote run log</h3>
+                        <p>
+                            Look for <code>Bridge state: Available</code>, all four digit-frame load lines,
+                            <code>Grove 4-Channel SPDT Relay ready ... firmware version: 1</code>, relays 1–4
+                            ON/OFF with matching <code>LED matrix displaying relay number N</code> lines, and the
+                            <code>clear</code>/<code>end</code> cleanup messages.
+                        </p>
+                    </article>
+                    <article class="card">
+                        <div class="card-icon">TEST</div>
+                        <h3>Check relays and panel</h3>
+                        <p>
+                            On a physically observed board, confirm the relay clicks/indicator and contact for
+                            the active channel, that only one relay is closed at a time, and where digits 1–4
+                            land on the panel. Remote RPC verification cannot confirm physical relay closure or
+                            panel orientation.
+                        </p>
+                    </article>
+                </div>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>PowerShell · inspect the remote log</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>ssh -i "$env:USERPROFILE\.ssh\unoq02_ed25519" `
+    -o IdentitiesOnly=yes -o BatchMode=yes arduino@UNOQ02 `
+    "cat /home/arduino/meadow_deploy/relay-matrix-run.log"</code></pre>
+                </div>
+                <p class="small muted">
+                    Short version:
+                    <code>ssh -i "$env:USERPROFILE\.ssh\unoq02_ed25519" arduino@UNOQ02 "tail -n 45 /home/arduino/meadow_deploy/relay-matrix-run.log"</code>
+                </p>
+            </section>
+
+            <section id="manual-path">
+                <h2>Manual commands</h2>
+                <p>
+                    Use the script first. These manual pieces are useful when you need to inspect one phase or
+                    diagnose a failure.
+                </p>
+
+                <h3>Build and run the .NET app directly</h3>
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>Repository root · build</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>dotnet build Source/implementations/linux/samples/ArduinoUnoQRelayMatrix/ArduinoUnoQRelayMatrix.csproj
+
+# On the board, from the published/run directory, with the companion sketch running
+# and the process permitted to open /var/run/arduino-router.sock:
+MEADOW_RELAY_I2C_ADDRESS=0x11 MEADOW_RELAY_HOLD_SECONDS=1 dotnet ArduinoUnoQRelayMatrix.dll</code></pre>
+                </div>
+                <p class="small muted">
+                    On the verified board the host <code>arduino</code> user cannot open the router socket
+                    directly. Use the deploy script's root container unless your board has approved socket
+                    access configured; do not weaken socket permissions just to make the direct command work.
+                    Run from the output folder so <code>Assets/</code> and <code>app.config.yaml</code> are next
+                    to the DLL.
+                </p>
+
+                <h3>Compile and flash the companion sketch on the board</h3>
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>UNO Q · arduino user</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code># Compile with the pinned sketch profile
+arduino-cli compile --profile default \
+  --build-path /home/arduino/meadow_deploy/sketch-build \
+  /home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge
+
+# Flash with the official flow (run with access to /dev/gpiochip1, e.g. as arduino)
+core_root="$(find "$HOME/.arduino15/packages/arduino/hardware/zephyr" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+/opt/openocd/bin/openocd -s /opt/openocd -f openocd_gpiod.cfg \
+  -c "set filename0 $core_root/firmwares/zephyr-arduino_uno_q_stm32u585xx.elf" \
+  -c "set filename1 /home/arduino/meadow_deploy/sketch-build/ArduinoUnoQMeadowBridge.ino.elf-zsk.bin" \
+  -f "$core_root/variants/arduino_uno_q_stm32u585xx/flash_sketch.cfg"</code></pre>
+                </div>
+
+                <p class="small muted">
+                    The sketch folder name must exactly match <code>ArduinoUnoQMeadowBridge.ino</code>.
+                    Compilation with <code>--profile default</code> requires the profile build to isolate and
+                    resolve the libraries pinned in <code>sketch.yaml</code>.
+                </p>
+            </section>
+
+            <section id="deploy-rules">
+                <h2>Rules that prevent broken deploys</h2>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Do this</th>
+                                <th>Why it matters</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Copy the complete publish folder, including <code>ArduinoUnoQRelayMatrix.deps.json</code></td>
+                                <td>
+                                    <code>Meadow.Linux</code> references <code>System.Text.Json</code> 9.0.2
+                                    (assembly version <code>9.0.0.0</code>). Without the matching
+                                    <code>.deps.json</code>, the .NET host will not probe the app directory for
+                                    that assembly and throws <code>FileNotFoundException</code>.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Keep the local <code>1.0.0.0</code> Meadow core assemblies and the relay driver's resolution helper</td>
+                                <td>
+                                    The <code>2.5.0</code> driver was compiled against <code>2.5.0.0</code> core
+                                    contracts. Replacing the local assemblies with the packages causes a
+                                    <code>Method not found</code> cloud-startup error; omitting
+                                    <code>Meadow.Units</code> causes an assembly-load error. The csproj and
+                                    <code>Program.cs</code> bind the driver to the local builds without hiding
+                                    errors.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Use the verified Qwiic bus and relay address (<code>0x11</code>) unless your board differs</td>
+                                <td>
+                                    The relay board is MCU-owned on Qwiic (<code>Wire1</code>, Meadow bus 1), not on
+                                    Linux <code>/dev/i2c-*</code>. A missing board or wrong address fails at driver
+                                    construction with sketch error <code>1005</code>. Use <code>-RelayAddress</code>
+                                    or <code>MEADOW_RELAY_I2C_ADDRESS</code> only for a board configured at another
+                                    address.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Use the official <code>flash_sketch.cfg</code> OpenOCD flow</td>
+                                <td>
+                                    It places the sketch at <code>0x8100000</code> and resets/resumes the MCU.
+                                    Do not use <code>/opt/openocd/bin/arduino-flash.sh</code>: it hardcodes the
+                                    wrong offset <code>0x80F0000</code> and may leave the MCU halted on failure.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Keep the companion sketch folder name and <code>.ino</code> name identical</td>
+                                <td>Arduino CLI requires the main sketch file to match its folder name for profile compilation.</td>
+                            </tr>
+                            <tr>
+                                <td>Use the script's root-container run for the sample</td>
+                                <td>
+                                    The host <code>arduino</code> user lacks router socket access. Changing socket
+                                    permissions or bypassing the router is not an approved fix.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Use <code>-SkipSketchDeploy</code> only when the companion sketch is already running</td>
+                                <td>Skipping flashing is fine for app-only iterations, but a reboot or reflash may require redeploying the sketch.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span>Arduino UNO Q relay matrix sample · static how-to guide</span>
+            <nav class="footer-links" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </footer>
+
+    <script src="assets/site.js"></script>
+</body>
+</html>

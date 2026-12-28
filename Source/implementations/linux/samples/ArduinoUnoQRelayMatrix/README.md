@@ -1,0 +1,264 @@
+# Arduino UNO Q Qwiic relay + LED matrix sample
+
+This Meadow sample connects to a Grove 4-Channel SPDT Relay over the Arduino UNO Q Qwiic I2C bus, cycles relays 1 through 4 in order, and shows the active relay number (`1`-`4`) on the onboard 8 x 13 LED matrix. Both the Qwiic bus and the LED matrix are owned by the STM32U585 MCU, so the sample drives them exclusively through the Arduino Bridge companion protocol (`meadow/unoq/v1`) over the Arduino Router Unix socket. It has **no local Linux fallback** (no `gpiod`, `/dev/i2c-*`, `/dev/spidev*`, or software emulation).
+
+## Visual how-to guide
+
+For a guided, browser-friendly walkthrough, open [`howto/index.html`](howto/index.html). The guide is split into five static pages:
+
+- **Overview** - what the sample does, the hardware setup, and the three key ideas.
+- **How it works** - MPU/MCU ownership, the router/socket/companion path, the Qwiic I2C relay protocol, MessagePack-RPC, and matrix digit frame packing.
+- **Deploy** - host-to-board deployment steps, script options, progress output, and verification.
+- **Debug** - symptom-first troubleshooting for SSH, deploy artifacts, the relay board, router access, companion sketch, I2C bus/address errors, and matrix errors.
+- **Reference** - printable quick reference for paths, RPC methods, error codes, digit frame bytes, settings, relay driver details, and the container runtime recipe.
+
+The pages are self-contained (local CSS/JavaScript and bundled IBM Plex fonts) with a Wilderness Labs-inspired color palette; no build step or network access is required. See [`howto/README.md`](howto/README.md) for details.
+
+## Hardware setup
+
+- Arduino UNO Q with Linux on the MPU and the companion MCU sketch running.
+- Grove 4-Channel SPDT Relay board connected to the UNO Q **Qwiic** connector (MCU `Wire1`, Meadow I2C bus `1`).
+- Relay I2C address: `0x11` (`17`) on the verified `UNOQ02` board. The Meadow driver's `DefaultI2cAddress` property reports `18`, but its `FourChannelSpdtRelay` constructor default and the verified board address are both `0x11` (`17`). The sample constructs the driver with an explicit address (configurable below) so the intent is unambiguous.
+- Relay controller firmware version: `1` on the verified board, read through `GetFirmwareVersion()` (I2C register `19` / `0x13`).
+
+The sample uses the `Meadow.Foundation.Grove.Relays.4-ChannelSpdtRelay` driver API:
+
+```csharp
+var i2cBus = Device.CreateI2cBus(1, I2cBusSpeed.Standard); // Qwiic, through the Bridge
+var relay = new FourChannelSpdtRelay(i2cBus, 0x11);
+
+var firmware = relay.GetFirmwareVersion(); // reads register 0x13
+relay.SetAllOff();                         // writes register 0x10 = 0
+relay.Relays[0].State = RelayState.Closed; // writes register 0x10 bitmask
+relay.Relays[0].State = RelayState.Open;
+```
+
+`FourChannelSpdtRelay` exposes four `Relay` instances in `Relays[0..3]`; each `State` accepts `RelayState.Open` (off) or `RelayState.Closed` (on). Its `Stm32Expander` driver writes the relay bitmask to I2C register `16` (`0x10`), reads firmware from register `19` (`0x13`), and changes the I2C address through register `17` (`0x11`). The driver constructor also writes register `0x10 = 0` as an initial all-off state, so a missing or misaddressed board fails at construction.
+
+### Package reference note
+
+The sample references the relay driver package through central package management:
+
+- `Source/Directory.Packages.props` declares `Meadow.Foundation.Grove.Relays.4-ChannelSpdtRelay` version `2.5.0`.
+- `ArduinoUnoQRelayMatrix.csproj` references it without a version attribute.
+
+The NuGet driver package is compiled against `Meadow.Contracts`, `Meadow.Foundation`, `Meadow.Logging`, and `Meadow.Units` assembly version `2.5.0.0`, while this repository builds those assemblies from local source as version `1.0.0.0` (and the local `IPlatformOS` contract has moved ahead of the 2.5.0 package). The csproj therefore consumes only the driver DLL from the package via `GeneratePathProperty` plus an explicit `Reference`, and `Program.cs` registers an `AssemblyLoadContext.Default.Resolving` handler that binds the driver's `2.5.0.0` core references to the local project assemblies in the app folder. The publish output contains the local `Meadow.Contracts.dll`, `Meadow.Foundation.dll`, `Meadow.Logging.dll`, and `Meadow.Units.dll` (all `1.0.0.0`) alongside `4-ChannelSpdtRelay.dll` (`2.5.0.0`); do not replace the local core assemblies with the 2.5.0 packages, because that causes a runtime `Method not found` error in Meadow cloud startup.
+
+## What the sample does
+
+1. Logs the device model, OS, platform, and Arduino Bridge status (state, initialization/availability flags, router socket path, protocol version, unavailable reason, and companion availability).
+2. If the Bridge or companion is unavailable, logs an actionable error and exits with a non-zero exit code without issuing any relay or matrix RPCs.
+3. Loads and validates the four packed digit frames from `Assets/relay-1-13x8.packed.txt` through `Assets/relay-4-13x8.packed.txt`:
+   - parses whitespace-separated hexadecimal bytes;
+   - requires exactly 13 bytes (104 bits) per frame;
+   - verifies the documented lit-pixel counts (`10`, `14`, `14`, `14`).
+4. Creates Qwiic I2C bus `1` through the Bridge at `100 kHz`, constructs `FourChannelSpdtRelay` at the configured address, reads and logs the firmware version, and turns all relays off.
+5. Calls `MatrixBeginAsync()` and then cycles the relays in order:
+   - relay `1` closed, matrix frame `1`, hold;
+   - relay `1` open, relay `2` closed, matrix frame `2`, hold;
+   - relay `2` open, relay `3` closed, matrix frame `3`, hold;
+   - relay `3` open, relay `4` closed, matrix frame `4`, hold.
+6. In `finally`, turns all relays off (`SetAllOff()`), and if the matrix was begun, calls `MatrixClearAsync()` and `MatrixEndAsync()`, guarding and reporting any cleanup failure. The I2C bus is disposed.
+
+The default hold is **5 seconds per channel** (`20` seconds total), matching the requested cycle timing.
+
+## Requirements
+
+- An Arduino UNO Q board running Linux on the MPU with the `arduino` user and .NET 8 available.
+- A Grove 4-Channel SPDT Relay connected to the Qwiic connector at `0x11` (or set a different address through configuration).
+- The UNO Q companion sketch deployed and started so the `meadow/unoq/v1` protocol (including `meadow/unoq/v1/info`, `i2c/*`, and `matrix/*`) is registered with `arduino-router`.
+  - Source and full deployment/RPC documentation: [`../../companion/ArduinoUnoQMeadowBridge/README.md`](../../companion/ArduinoUnoQMeadowBridge/README.md)
+- `arduino-router` running on the Linux MPU. The Meadow Bridge client connects to `/var/run/arduino-router.sock`.
+- Router socket permissions: the socket is typically owned by `root:arduino-router` with mode `0660`. The `arduino` user must have approved access to the socket (for example via the appropriate group membership configured on the board). Do not bypass this with a world-writable socket; if the process cannot access the socket, the Bridge probe fails with `BridgeTransportException` and the sample reports it clearly.
+- No Qwiic, relay, or matrix access is attempted until the companion sketch has registered the required `meadow/unoq/v1` methods. Do not use the Arduino Serial Monitor as an application data channel; `arduino-router` owns `/dev/ttyHS1`.
+
+## Deploy and start the companion sketch
+
+The companion sketch lives at:
+
+```text
+Source/implementations/linux/companion/ArduinoUnoQMeadowBridge/
+```
+
+Compile it against the UNO Q Zephyr core:
+
+```bash
+arduino-cli compile --profile default \
+  Source/implementations/linux/companion/ArduinoUnoQMeadowBridge
+```
+
+Deploy/upload/start the sketch through the Arduino App tooling or IDE (as described in the [companion sketch README](../../companion/ArduinoUnoQMeadowBridge/README.md)). The sketch must be running and its `setup()` must have completed successfully; if `Bridge.begin()` or a `Bridge.provide(...)` registration fails, the sketch halts and `meadow/unoq/v1/info` is not available. Start/restart the sketch after `arduino-router` is running.
+
+## Build and run the .NET sample as `arduino`
+
+Build from the repository root:
+
+```bash
+dotnet build Source/implementations/linux/samples/ArduinoUnoQRelayMatrix/ArduinoUnoQRelayMatrix.csproj
+```
+
+The build copies `app.config.yaml` and the `Assets/` folder (packed digit frames, text grids, and `Assets/README.md`) next to the output assembly. On the UNO Q, run the built output as the `arduino` user (use the board's approved mechanism to switch/run as `arduino`):
+
+```bash
+dotnet Source/implementations/linux/samples/ArduinoUnoQRelayMatrix/bin/Debug/net8.0/ArduinoUnoQRelayMatrix.dll
+```
+
+Or run directly with the .NET SDK:
+
+```bash
+dotnet run --project Source/implementations/linux/samples/ArduinoUnoQRelayMatrix/ArduinoUnoQRelayMatrix.csproj
+```
+
+Run from the output/deployment directory (or use the full path to the DLL) so the `Assets/` folder is present next to the executable.
+
+### Configuration
+
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `MEADOW_RELAY_HOLD_SECONDS` | `5` | How long each relay stays closed while its number is displayed. Any non-negative finite number of seconds is accepted; `0` skips the delay and advances immediately. Fractional values such as `0.5` are allowed. Invalid/negative values log a warning and fall back to the default. |
+| `MEADOW_RELAY_I2C_ADDRESS` | `0x11` (`17`) | 7-bit I2C address of the Grove relay board, decimal (`17`) or `0x`-prefixed hex (`0x11`). Must be `1..127`; invalid values log a warning and use `0x11`. |
+
+Examples:
+
+```bash
+sudo -u arduino env MEADOW_RELAY_HOLD_SECONDS=1 dotnet ArduinoUnoQRelayMatrix.dll
+sudo -u arduino env MEADOW_RELAY_HOLD_SECONDS=5 dotnet ArduinoUnoQRelayMatrix.dll
+sudo -u arduino env MEADOW_RELAY_I2C_ADDRESS=0x11 MEADOW_RELAY_HOLD_SECONDS=5 dotnet ArduinoUnoQRelayMatrix.dll
+```
+
+## Deploy, flash, and test from a Windows host
+
+[`deploy-unoq-relay-matrix.ps1`](deploy-unoq-relay-matrix.ps1) publishes the sample locally, stages the complete publish output on the UNO Q, optionally compiles/flashes the companion sketch to the STM32 MCU, and runs the sample in the Arduino app container:
+
+```powershell
+# Full deployment: publish, compile/flash the companion sketch, and run the relay cycle
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -HoldSeconds 5
+
+# App-only run when the companion sketch is already deployed
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1
+```
+
+Defaults: device `UNOQ02`, SSH user `arduino`, identity file `$env:USERPROFILE\.ssh\unoq02_ed25519`, relay address `17` (`0x11`), remote staging root `/home/arduino/meadow_deploy`, and image `ghcr.io/arduino/app-bricks/python-apps-base:0.14.1`. Use `-Device`, `-User`, `-IdentityFile`, `-RemoteRoot`, `-RelayAddress`, and `-ContainerImage` to override them. Other options:
+
+- `-RelayAddress <1..127>` sets the 7-bit relay I2C address passed as `MEADOW_RELAY_I2C_ADDRESS`.
+- `-HoldSeconds <0.0..3600.0>` sets the per-channel hold duration (default `5` seconds, `20` seconds total).
+- `-SkipSketchDeploy` skips sketch staging/compilation/flashing and only publishes/runs the sample.
+- `-PostFlashDelaySeconds <0..120>` waits after flashing for the MCU sketch and router (default `6`).
+- `-CleanRemote` deletes the remote staging directory after a successful run.
+
+What the script does:
+
+1. Runs `dotnet publish -c Release` and copies the entire publish folder to `/home/arduino/meadow_deploy/relay-matrix`. Deploying the whole folder, including `ArduinoUnoQRelayMatrix.deps.json`, is required: `Meadow.Linux` references `System.Text.Json` 9.0.2 (`System.Text.Json.dll` assembly version `9.0.0.0`), and the .NET host will not probe the app directory for that assembly without the `.deps.json` entry. Copying `System.Text.Json.dll` by itself without the matching `.deps.json` produces `FileNotFoundException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.0'`.
+2. Unless `-SkipSketchDeploy` is set, copies the companion sketch to `/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge`, compiles it on the device with `arduino-cli compile --profile default --build-path /home/arduino/meadow_deploy/sketch-build`, and flashes the resulting `.ino.elf-zsk.bin` with the official `flash_sketch.cfg` via `/opt/openocd/bin/openocd` (loader at its configured address, sketch at `0x8100000`) and resumes the MCU. The script does **not** use `/opt/openocd/bin/arduino-flash.sh`, which hardcodes the wrong sketch offset (`0x80F0000`) and can leave the MCU halted on failure.
+3. Runs the sample inside `docker run --privileged --user 0:0` with read-only bind mounts for `/sys/firmware/devicetree/base`, `/var/run/arduino-router.sock`, `/usr/share/dotnet`, `/usr/bin/ip`, the host ARM64 libraries, and the staged app. The root container is needed because the host `arduino` user is not in the `arduino-router` group and cannot open the router socket directly; no product code or socket permissions are changed.
+4. Writes the sample output to `/home/arduino/meadow_deploy/relay-matrix-run.log` on the device and exits non-zero if the sample fails. The timeout is `max(60, ceil(holdSeconds * 4) + 60)` seconds.
+
+Do not paste only some files from `bin/Release/net8.0` or `dotnet publish` into a deployment directory. Always copy the complete publish output so the runtime config, `.deps.json`, native assets, `Assets/`, and `app.config.yaml` stay together.
+
+## Matrix frames and packing
+
+- The logical matrix is **8 rows x 13 columns** (104 pixels). Row 0 is the top row and column 0 is the left column in the logical framebuffer. `Arduino_LED_Matrix` examples and the asset filenames call the same 104-bit canvas `13x8` (13 columns across, 8 rows high).
+- The packed frame is **13 bytes = 104 bits**, row-major, LSB-first:
+  - LED index `i = row * 13 + column`;
+  - byte index `floor(i / 8)`;
+  - bit within byte `i % 8`, LSB-first (`bit 0 = 0x01`).
+- This matches the companion sketch's `matrix/frame` packing (`led(i) = ((frame[i / 8] >> (i % 8)) & 1) != 0`).
+- Digit frames in `Assets/`:
+
+| Relay | Packed bytes | Lit pixels |
+| --- | --- | ---: |
+| 1 | `40 00 0C 00 01 20 00 04 80 00 38 00 00` | 10 |
+| 2 | `E0 00 22 00 04 40 00 04 40 00 7C 00 00` | 14 |
+| 3 | `E0 00 22 00 04 60 00 10 20 02 38 00 00` | 14 |
+| 4 | `80 00 18 80 02 48 00 1F 00 01 20 00 00` | 14 |
+
+- The physical panel orientation has **not** been visually verified on hardware and may appear rotated 180 degrees, mirrored, or affected by panel scan order depending on how the board is mounted. The sample does **not** silently transform the frames. The LED matrix sample's orientation test pattern can be used to check mounting; adjust the 8 x 13 grids/frames if your hardware requires it.
+- See [`Assets/README.md`](Assets/README.md) for the full grids and generation/packing notes.
+
+## Hardware verification status
+
+Verified on `UNOQ02` on 2026-12-28 using the rebuilt Release sample, the running companion sketch, and the Grove 4-Channel SPDT Relay on Qwiic:
+
+- Bridge probe: `Bridge state: Available`, `Bridge initialized: True`, `Bridge available: True`, socket `/var/run/arduino-router.sock`, protocol `meadow/unoq/v1`, companion available.
+- Qwiic relay board responded on I2C bus `1` at `0x11` (`17`) through the companion sketch's `i2c/*` RPCs; `GetFirmwareVersion()` returned **`1`** (`0x13` register read), and the driver's constructor/all-off register write succeeded.
+- Full default-timing run (`MEADOW_RELAY_HOLD_SECONDS=5`, 4 channels, 20 seconds of holds) exited **`0`** (`RELAY_MATRIX_EXIT=0`). The log shows relay `1` ON/display `1`/hold `5` seconds, relay `1` OFF/relay `2` ON/display `2`/hold `5` seconds, relay `2` OFF/relay `3` ON/display `3`/hold `5` seconds, relay `3` OFF/relay `4` ON/display `4`/hold `5` seconds, then `All relays turned off during cleanup`, `LED matrix cleared`, and `LED matrix ended`. Remote log: `/home/arduino/meadow_deploy/relay-matrix-run.log`.
+- The ported host script `deploy-unoq-relay-matrix.ps1` was verified end-to-end on `UNOQ02` (publish, full-folder staging, container run, remote log capture) with `-SkipSketchDeploy -HoldSeconds 0.2` and again with `-SkipSketchDeploy -HoldSeconds 5`, both exiting `0`.
+- The startup log was clean: no missing-assembly or cloud `Method not found` errors; the local `Meadow.*` assemblies resolved normally alongside the package relay driver.
+
+**Limitations:** the device has no usable camera or human visual observer for remote verification. The Bridge RPCs accept all four digit frames and the relay driver's I2C reads/writes succeed, but physical relay coil clicks/LED indicators, the relay contact outputs, observed matrix brightness/clear appearance, and physical panel orientation have **not** been visually confirmed. Use the documented pins/addresses and verify the physical board and panel on a physically observed setup.
+
+## Failure behavior
+
+- **Companion sketch not deployed/started, or `meadow/unoq/v1/info` not registered:** the platform probe records `BridgeStatus` as `Unavailable` with a reason such as the companion protocol not being registered, and `BridgeCompanion` is `null`. The sample logs the Bridge status and an error explaining how to deploy/start the companion sketch and check router socket access, sets `Environment.ExitCode = 1`, and terminates via `MeadowOS.TerminateRun()` without attempting any relay, I2C, or matrix calls.
+- **Router socket missing, unreachable, or not accessible to the process:** the probe reports a transport failure in `UnavailableReason`; the sample follows the same clear-error, no-fallback, non-zero-exit path.
+- **Digit asset missing or invalid:** the sample logs `Failed to load or validate ...`, sets `Environment.ExitCode = 1`, and terminates without initializing the relay board or matrix.
+- **Relay board not present or wrong I2C address:** constructing `FourChannelSpdtRelay` or reading the firmware version fails through the Bridge I2C RPC. The `.NET` side reports the `BridgeException` subtype/message (for example `BridgeRpcException` with sketch error `1005` for an I2C error), sets `Environment.ExitCode = 1`, and still runs the `finally` cleanup path (matrix clear/end if begun; I2C bus dispose).
+- **Bridge error during a relay or matrix call:** the sample logs the exception subtype and message, sets `Environment.ExitCode = 1`, and still attempts cleanup. If `matrix/begin` succeeded, `matrix/clear` and `matrix/end` are each attempted in `finally`; cleanup exceptions are caught and logged individually (and also set exit code `1`). If `matrix/begin` itself failed, no matrix cleanup RPC is attempted.
+- **Invalid configuration:** invalid `MEADOW_RELAY_HOLD_SECONDS` or `MEADOW_RELAY_I2C_ADDRESS` values log a warning and fall back to the defaults (`5` seconds, `0x11`).
+- There is no local fallback path on any failure.
+
+## Expected log output
+
+On a successful run with the default 5-second hold:
+
+```text
+Model: Arduino Uno Q
+OS: 13 (trixie)
+Platform: EmbeddedLinux
+Bridge state: Available
+Bridge initialized: True
+Bridge available: True
+Bridge socket path: /var/run/arduino-router.sock
+Bridge protocol version: meadow/unoq/v1
+Bridge unavailable reason: <none>
+Bridge companion: available
+Loaded relay 1 digit frame from Assets/relay-1-13x8.packed.txt: 13 bytes, 10 lit pixels: 40 00 0C 00 01 20 00 04 80 00 38 00 00
+Loaded relay 2 digit frame from Assets/relay-2-13x8.packed.txt: 13 bytes, 14 lit pixels: E0 00 22 00 04 40 00 04 40 00 7C 00 00
+Loaded relay 3 digit frame from Assets/relay-3-13x8.packed.txt: 13 bytes, 14 lit pixels: E0 00 22 00 04 60 00 10 20 02 38 00 00
+Loaded relay 4 digit frame from Assets/relay-4-13x8.packed.txt: 13 bytes, 14 lit pixels: 80 00 18 80 02 48 00 1F 00 01 20 00 00
+Relay hold duration per channel: 5 seconds (configure with MEADOW_RELAY_HOLD_SECONDS, default 5).
+Qwiic I2C: bus 1, address 0x11 (17), speed Standard (100000 Hz).
+Creating Qwiic I2C bus 1 through the Bridge...
+Initializing Grove 4-Channel SPDT Relay driver at 0x11...
+Grove 4-Channel SPDT Relay ready on Qwiic I2C bus 1 at 0x11; firmware version: 1.
+All four relays turned off.
+Calling meadow/unoq/v1/matrix/begin...
+Relay 1 ON (closed).
+Calling meadow/unoq/v1/matrix/frame with relay 1 digit frame...
+LED matrix displaying relay number 1.
+Leaving relay 1 running for 5 seconds...
+Hold complete for relay 1.
+Relay 1 OFF (open).
+Relay 2 ON (closed).
+Calling meadow/unoq/v1/matrix/frame with relay 2 digit frame...
+LED matrix displaying relay number 2.
+Leaving relay 2 running for 5 seconds...
+Hold complete for relay 2.
+Relay 2 OFF (open).
+Relay 3 ON (closed).
+Calling meadow/unoq/v1/matrix/frame with relay 3 digit frame...
+LED matrix displaying relay number 3.
+Leaving relay 3 running for 5 seconds...
+Hold complete for relay 3.
+Relay 3 OFF (open).
+Relay 4 ON (closed).
+Calling meadow/unoq/v1/matrix/frame with relay 4 digit frame...
+LED matrix displaying relay number 4.
+Leaving relay 4 running for 5 seconds...
+Hold complete for relay 4.
+Relay sequence complete: relays 1 through 4 were cycled in order.
+All relays turned off during cleanup.
+Calling meadow/unoq/v1/matrix/clear...
+LED matrix cleared.
+Calling meadow/unoq/v1/matrix/end...
+LED matrix ended.
+```
+
+## RPC and error limits
+
+- All Bridge calls use MessagePack-RPC over `/var/run/arduino-router.sock`; `/dev/ttyHS1` is never opened by the sample.
+- Qwiic is Bridge I2C bus `1` (`i2c/configure`, `i2c/write`, `i2c/read`, `i2c/exchange`), with a 64-byte binary payload cap per call. The relay driver's register accesses are one-byte register/value transfers and fit easily.
+- `matrix/frame` requires **exactly 13 bytes**; any other length is rejected by the companion with application error `1002` (`Invalid parameter`). The sample validates each asset to exactly 13 bytes before sending.
+- `matrix/frame` and `matrix/clear` require a preceding `matrix/begin`; otherwise the companion returns application error `1006` (`Matrix error`).
+- A missing or stopped companion sketch (unregistered method) surfaces as Arduino Router error code `2`, i.e. `BridgeRpcException.IsMethodNotAvailable == true`. A missing/unreachable router socket or permission failure surfaces as `BridgeTransportException`; an unresponsive call surfaces as `BridgeTimeoutException`; malformed responses surface as `BridgeProtocolException`.
+- I2C configuration/bus failures from the companion use application error `1005` (`I2C error`) or `1007` (`Unsupported bus`).

@@ -543,6 +543,7 @@ public static partial class MeadowOS
                         case "Meadow.JetsonNano":
                         case "Meadow.JetsonXavierAgx":
                         case "Meadow.SnickerdoodleBlack":
+                        case "Meadow.ArduinoUnoQ":
                             return (app, devicetype.DeviceType, devicetype.HardwareProviderType);
                     }
                 }

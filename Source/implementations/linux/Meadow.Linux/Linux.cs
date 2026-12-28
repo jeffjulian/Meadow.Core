@@ -38,7 +38,7 @@ public abstract class Linux : IMeadowDevice
     /// <inheritdoc/>
     public virtual IPlatformOS PlatformOS { get; }
     /// <inheritdoc/>
-    public virtual IDeviceInformation Information { get; }
+    public virtual IDeviceInformation Information { get; protected set; }
     /// <inheritdoc/>
     public virtual INetworkAdapterCollection NetworkAdapters { get; }
 
@@ -46,12 +46,30 @@ public abstract class Linux : IMeadowDevice
     /// Creates the Meadow on Linux infrastructure instance
     /// </summary>
     public Linux()
+        : this(new LinuxDeviceInfo())
     {
-        NetworkAdapters = LinuxNetworkAdapterManager.GetNetworkAdapters();
+    }
 
-        PlatformOS = new LinuxPlatformOS();
+    /// <summary>
+    /// Creates the Meadow on Linux infrastructure instance with the supplied device information and platform OS.
+    /// </summary>
+    /// <param name="information">The device information for the platform.</param>
+    /// <param name="initializeHostResources">When false, skips host network adapter discovery and uses the supplied platform OS as-is.</param>
+    /// <param name="platformOS">An optional platform OS implementation to use instead of the default <see cref="LinuxPlatformOS"/>.</param>
+    protected Linux(IDeviceInformation information, bool initializeHostResources = true, IPlatformOS? platformOS = null)
+    {
+        if (initializeHostResources)
+        {
+            NetworkAdapters = LinuxNetworkAdapterManager.GetNetworkAdapters();
+            PlatformOS = platformOS ?? new LinuxPlatformOS();
+        }
+        else
+        {
+            NetworkAdapters = null!;
+            PlatformOS = platformOS!;
+        }
 
-        Information = new LinuxDeviceInfo();
+        Information = information;
 
         Capabilities = new DeviceCapabilities(
             new AnalogCapabilities(false, null),
@@ -103,13 +121,13 @@ public abstract class Linux : IMeadowDevice
     }
 
     /// <inheritdoc/>
-    public II2cBus CreateI2cBus(int busNumber, I2cBusSpeed busSpeed)
+    public virtual II2cBus CreateI2cBus(int busNumber, I2cBusSpeed busSpeed)
     {
         return new I2CBus(busNumber, busSpeed);
     }
 
     /// <inheritdoc/>
-    public II2cBus CreateI2cBus(IPin[] pins, I2cBusSpeed busSpeed)
+    public virtual II2cBus CreateI2cBus(IPin[] pins, I2cBusSpeed busSpeed)
     {
         return CreateI2cBus(pins[0], pins[1], busSpeed);
     }
@@ -129,17 +147,17 @@ public abstract class Linux : IMeadowDevice
     }
 
     /// <inheritdoc/>
-    public ISerialPort CreateSerialPort(SerialPortName portName, int baudRate = 9600, int dataBits = 8, Parity parity = Parity.None, StopBits stopBits = StopBits.One, int readBufferSize = 1024)
+    public virtual ISerialPort CreateSerialPort(SerialPortName portName, int baudRate = 9600, int dataBits = 8, Parity parity = Parity.None, StopBits stopBits = StopBits.One, int readBufferSize = 1024)
     {
         return new LinuxSerialPort(portName, baudRate, dataBits, parity, stopBits, readBufferSize);
     }
 
     /// <inheritdoc/>
-    public IDigitalOutputPort CreateDigitalOutputPort(IPin pin, bool initialState = false, OutputType initialOutputType = OutputType.PushPull)
+    public virtual IDigitalOutputPort CreateDigitalOutputPort(IPin pin, bool initialState = false, OutputType initialOutputType = OutputType.PushPull)
     {
-        if (pin is RaspberryPi.LedPin)
+        if (pin is LinuxLedPin ledPin)
         {
-            return new RaspberryPi.LedOutputPort(pin, initialState);
+            return ledPin.CreateOutputPort(initialState);
         }
         else if (_gpiod != null)
         {
@@ -152,14 +170,16 @@ public abstract class Linux : IMeadowDevice
     }
 
     /// <inheritdoc/>
-    public IDigitalInputPort CreateDigitalInputPort(IPin pin)
+    public virtual IDigitalInputPort CreateDigitalInputPort(IPin pin)
     {
         return CreateDigitalInputPort(pin, ResistorMode.Disabled);
     }
 
     /// <inheritdoc/>
-    public IDigitalInputPort CreateDigitalInputPort(IPin pin, ResistorMode resistorMode)
+    public virtual IDigitalInputPort CreateDigitalInputPort(IPin pin, ResistorMode resistorMode)
     {
+        ThrowIfLedPin(pin, "digital input");
+
         if (_gpiod != null)
         {
             return new GpiodDigitalInputPort(_gpiod, pin, new GpiodDigitalChannelInfo(pin.Name), resistorMode);
@@ -171,6 +191,20 @@ public abstract class Linux : IMeadowDevice
     }
 
     /// <summary>
+    /// Throws a <see cref="PlatformNotSupportedException"/> when the supplied pin is a Linux LED class pin that does not support the requested operation.
+    /// </summary>
+    /// <param name="pin">The pin to validate.</param>
+    /// <param name="operation">The operation being attempted, used in the exception message.</param>
+    protected static void ThrowIfLedPin(IPin pin, string operation)
+    {
+        if (pin is LinuxLedPin ledPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{ledPin.Name}' is a Linux LED class device ('{ledPin.LedClassName}') and supports digital output only; {operation} is not supported for LED pins.");
+        }
+    }
+
+    /// <summary>
     /// Creates a digital interrupt port for the specified pin, configured with the given interrupt and resistor modes.
     /// </summary>
     /// <param name="pin">The pin to associate with the digital interrupt port.</param>
@@ -178,14 +212,16 @@ public abstract class Linux : IMeadowDevice
     /// <param name="resistorMode">The resistor configuration to apply to the pin, such as pull-up or pull-down.</param>
     /// <returns>An <see cref="IDigitalInterruptPort"/> instance configured with the specified pin, interrupt mode, and resistor
     /// mode.</returns>
-    public IDigitalInterruptPort CreateDigitalInterruptPort(IPin pin, InterruptMode interruptMode, ResistorMode resistorMode)
+    public virtual IDigitalInterruptPort CreateDigitalInterruptPort(IPin pin, InterruptMode interruptMode, ResistorMode resistorMode)
     {
         return CreateDigitalInterruptPort(pin, interruptMode, resistorMode, TimeSpan.Zero, TimeSpan.Zero);
     }
 
     /// <inheritdoc/>
-    public IDigitalInterruptPort CreateDigitalInterruptPort(IPin pin, InterruptMode interruptMode, ResistorMode resistorMode, TimeSpan debounceDuration, TimeSpan glitchDuration)
+    public virtual IDigitalInterruptPort CreateDigitalInterruptPort(IPin pin, InterruptMode interruptMode, ResistorMode resistorMode, TimeSpan debounceDuration, TimeSpan glitchDuration)
     {
+        ThrowIfLedPin(pin, "digital interrupt");
+
         if (_gpiod != null)
         {
             return new GpiodDigitalInterruptPort(_gpiod, pin, new GpiodDigitalChannelInfo(pin.Name), interruptMode, resistorMode, debounceDuration, glitchDuration);
@@ -217,6 +253,10 @@ public abstract class Linux : IMeadowDevice
     /// <inheritdoc/>
     public virtual ISpiBus CreateSpiBus(IPin clock, IPin mosi, IPin miso, SpiClockConfiguration.Mode mode, Units.Frequency speed)
     {
+        ThrowIfLedPin(clock, "SPI bus");
+        ThrowIfLedPin(mosi, "SPI bus");
+        ThrowIfLedPin(miso, "SPI bus");
+
         // verify pins are SPI capable
         var clockChannel = clock.SupportedChannels
             ?.OfType<ISpiChannelInfo>()
@@ -270,12 +310,16 @@ public abstract class Linux : IMeadowDevice
     /// <inheritdoc/>
     public virtual IPwmPort CreatePwmPort(IPin pin, Frequency frequency, float dutyCycle = 0.5F, bool invert = false)
     {
+        ThrowIfLedPin(pin, "PWM output");
         throw new PlatformNotSupportedException("This platform does not support PWMs.  Use an IO Extender.");
     }
 
     /// <inheritdoc/>
     public virtual II2cBus CreateI2cBus(IPin clock, IPin data, I2cBusSpeed busSpeed)
     {
+        ThrowIfLedPin(clock, "I2C bus");
+        ThrowIfLedPin(data, "I2C bus");
+
         // verify pins are I2C capable
         var clockChannel = clock.SupportedChannels
             ?.OfType<II2cChannelInfo>()
@@ -333,7 +377,7 @@ public abstract class Linux : IMeadowDevice
     }
 
     /// <inheritdoc/>
-    public IDigitalSignalAnalyzer CreateDigitalSignalAnalyzer(IPin pin, bool captureDutyCycle)
+    public virtual IDigitalSignalAnalyzer CreateDigitalSignalAnalyzer(IPin pin, bool captureDutyCycle)
     {
         return new SoftDigitalSignalAnalyzer(pin, captureDutyCycle: captureDutyCycle);
     }
@@ -345,7 +389,7 @@ public abstract class Linux : IMeadowDevice
     // ----------------------------------------------
 
     /// <inheritdoc/>
-    public IBiDirectionalPort CreateBiDirectionalPort(IPin pin, bool initialState = false, InterruptMode interruptMode = InterruptMode.None, ResistorMode resistorMode = ResistorMode.Disabled, PortDirectionType initialDirection = PortDirectionType.Input, double debounceDuration = 0, double glitchDuration = 0, OutputType output = OutputType.PushPull)
+    public virtual IBiDirectionalPort CreateBiDirectionalPort(IPin pin, bool initialState = false, InterruptMode interruptMode = InterruptMode.None, ResistorMode resistorMode = ResistorMode.Disabled, PortDirectionType initialDirection = PortDirectionType.Input, double debounceDuration = 0, double glitchDuration = 0, OutputType output = OutputType.PushPull)
     {
         throw new NotImplementedException();
     }
@@ -431,37 +475,37 @@ public abstract class Linux : IMeadowDevice
     }
 
     /// <inheritdoc/>
-    public IBiDirectionalPort CreateBiDirectionalPort(IPin pin, bool initialState, InterruptMode interruptMode, ResistorMode resistorMode, PortDirectionType initialDirection, TimeSpan debounceDuration, TimeSpan glitchDuration, OutputType output = OutputType.PushPull)
+    public virtual IBiDirectionalPort CreateBiDirectionalPort(IPin pin, bool initialState, InterruptMode interruptMode, ResistorMode resistorMode, PortDirectionType initialDirection, TimeSpan debounceDuration, TimeSpan glitchDuration, OutputType output = OutputType.PushPull)
     {
         throw new NotImplementedException();
     }
 
     /// <inheritdoc/>
-    public ICounter CreateCounter(IPin pin, InterruptMode edge)
+    public virtual ICounter CreateCounter(IPin pin, InterruptMode edge)
     {
         throw new NotImplementedException();
     }
 
     /// <inheritdoc/>
-    public IBiDirectionalPort CreateBiDirectionalPort(IPin pin, bool initialState)
+    public virtual IBiDirectionalPort CreateBiDirectionalPort(IPin pin, bool initialState)
     {
         throw new NotImplementedException();
     }
 
     /// <inheritdoc/>
-    public IBiDirectionalInterruptPort CreateBiDirectionalInterruptPort(IPin pin, bool initialState, InterruptMode interruptMode, ResistorMode resistorMode, PortDirectionType initialDirection, TimeSpan debounceDuration, TimeSpan glitchDuration, OutputType output = OutputType.PushPull)
+    public virtual IBiDirectionalInterruptPort CreateBiDirectionalInterruptPort(IPin pin, bool initialState, InterruptMode interruptMode, ResistorMode resistorMode, PortDirectionType initialDirection, TimeSpan debounceDuration, TimeSpan glitchDuration, OutputType output = OutputType.PushPull)
     {
         throw new NotImplementedException();
     }
 
     /// <inheritdoc/>
-    public IAnalogInputArray CreateAnalogInputArray(params IPin[] pins)
+    public virtual IAnalogInputArray CreateAnalogInputArray(params IPin[] pins)
     {
         throw new NotImplementedException();
     }
 
     /// <inheritdoc/>
-    public IObservableAnalogInputPort CreateAnalogInputPort(IPin pin, int sampleCount, TimeSpan sampleInterval, Voltage voltageReference)
+    public virtual IObservableAnalogInputPort CreateAnalogInputPort(IPin pin, int sampleCount, TimeSpan sampleInterval, Voltage voltageReference)
     {
         throw new NotImplementedException();
     }

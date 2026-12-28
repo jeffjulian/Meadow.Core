@@ -8,7 +8,7 @@ public partial class RaspberryPi
     /// <summary>
     /// Represents a LED pin on the Raspberry Pi.
     /// </summary>
-    public class LedPin : Pin
+    public class LedPin : LinuxLedPin
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="LedPin"/> class.
@@ -18,8 +18,14 @@ public partial class RaspberryPi
         /// <param name="key">The key associated with this pin.</param>
         /// <param name="supportedChannels">The list of supported channels for this pin.</param>
         internal LedPin(IPinController? controller, string name, object key, IList<IChannelInfo>? supportedChannels)
-            : base(controller, name, key, supportedChannels)
+            : base(controller, name, key, name, supportedChannels)
         {
+        }
+
+        /// <inheritdoc/>
+        public override IDigitalOutputPort CreateOutputPort(bool initialState)
+        {
+            return new RaspberryPi.LedOutputPort(this, initialState);
         }
     }
 }

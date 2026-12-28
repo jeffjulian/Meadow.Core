@@ -21,6 +21,7 @@
     </Project>
   </Folder>
   <Folder Name="/implementations/linux/">
+    <File Path="implementations/linux/arduino-uno-q.md" />
     <File Path="implementations/linux/beaglebone.md" />
     <File Path="implementations/linux/raspberrypi.md" />
     <File Path="implementations/linux/README.md" />

@@ -1,0 +1,9 @@
+# Meadow application settings for the Arduino UNO Q diagnostics sample.
+
+Logging:
+    LogLevel:
+        # Trace, Debug, Information, Warning, or Error
+        Default: Information
+
+MeadowCloud:
+    Enabled: false

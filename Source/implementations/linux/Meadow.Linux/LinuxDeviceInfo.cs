@@ -17,11 +17,11 @@ public class LinuxDeviceInfo : IDeviceInformation
     /// <inheritdoc/>
     public string DeviceName { get; set; }
     /// <inheritdoc/>
-    public MeadowPlatform Platform { get; }
+    public virtual MeadowPlatform Platform { get; }
     /// <inheritdoc/>
     public string UniqueID { get; private set; }
     /// <inheritdoc/>
-    public string Model => _osInfo["PRETTY_NAME"];
+    public virtual string Model => _osInfo["PRETTY_NAME"];
     /// <inheritdoc/>
     public string OSVersion => _osInfo["VERSION"];
     /// <inheritdoc/>
@@ -33,8 +33,18 @@ public class LinuxDeviceInfo : IDeviceInformation
     /// <inheritdoc/>
     public string? CoprocessorOSVersion => null;
 
-    internal LinuxDeviceInfo()
+    internal LinuxDeviceInfo(bool loadHostInfo = true)
     {
+        if (!loadHostInfo)
+        {
+            Platform = MeadowPlatform.EmbeddedLinux;
+            UniqueID = string.Empty;
+            DeviceName = string.Empty;
+            _osInfo["PRETTY_NAME"] = "Unknown";
+            _osInfo["VERSION"] = "Unknown";
+            return;
+        }
+
         Platform = RTI.ProcessArchitecture switch
         {
             Architecture.Arm => MeadowPlatform.EmbeddedLinux,
@@ -92,4 +102,21 @@ public class LinuxDeviceInfo : IDeviceInformation
             if (done) break;
         }
     }
+}
+
+/// <summary>
+/// Represents device information for an Arduino UNO Q Linux MPU.
+/// </summary>
+public class ArduinoUnoQDeviceInfo : LinuxDeviceInfo
+{
+    internal ArduinoUnoQDeviceInfo(bool loadHostInfo = true)
+        : base(loadHostInfo)
+    {
+    }
+
+    /// <inheritdoc/>
+    public override string Model => ArduinoUnoQBoard.Model;
+
+    /// <inheritdoc/>
+    public override MeadowPlatform Platform => MeadowPlatform.EmbeddedLinux;
 }

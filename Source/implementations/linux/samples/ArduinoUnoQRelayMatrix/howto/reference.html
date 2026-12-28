@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reference · UNO Q Relay Matrix</title>
+    <meta name="description" content="Quick reference for the Arduino UNO Q Qwiic relay and LED matrix sample: files, paths, RPC methods, relay registers, error codes, frame bytes, settings, and deploy commands.">
+    <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="index.html">
+                <span class="brand-mark" aria-hidden="true">MQ</span>
+                <span class="brand-text">
+                    <span class="brand-title">Meadow Linux · Arduino UNO Q</span>
+                    <span class="brand-subtitle">Relay matrix how-to</span>
+                </span>
+            </a>
+            <nav class="main-nav" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html" aria-current="page">Reference</a>
+            </nav>
+        </div>
+    </header>
+
+    <section class="hero small">
+        <div class="hero-inner">
+            <span class="eyebrow">Printable · quick lookup</span>
+            <h1>Quick reference</h1>
+            <p class="lead">
+                The paths, commands, RPC methods, relay registers, frame bytes, and error codes you will reach for
+                most often.
+            </p>
+        </div>
+    </section>
+
+    <div class="page-shell">
+        <aside class="toc" aria-label="On this page">
+            <h2>On this page</h2>
+            <ul>
+                <li><a href="#at-a-glance">At a glance</a></li>
+                <li><a href="#cheat-sheet">Command cheat sheet</a></li>
+                <li><a href="#paths">Files and paths</a></li>
+                <li><a href="#relay">Relay bus, driver, and registers</a></li>
+                <li><a href="#rpc">RPC methods</a></li>
+                <li><a href="#errors">Error codes</a></li>
+                <li><a href="#frames">Matrix digit frame bytes</a></li>
+                <li><a href="#settings">Settings and defaults</a></li>
+                <li><a href="#runtime">Container runtime recipe</a></li>
+                <li><a href="#glossary">Glossary</a></li>
+            </ul>
+        </aside>
+
+        <main class="content" id="main">
+            <section id="at-a-glance">
+                <h2>At a glance</h2>
+                <div class="card-grid three">
+                    <article class="card">
+                        <div class="card-icon">01</div>
+                        <h3>Protocol</h3>
+                        <p><code>meadow/unoq/v1</code> over MessagePack-RPC through the router.</p>
+                    </article>
+                    <article class="card">
+                        <div class="card-icon">02</div>
+                        <h3>Socket</h3>
+                        <p><code>/var/run/arduino-router.sock</code> on the Linux MPU. Never open <code>/dev/ttyHS1</code>.</p>
+                    </article>
+                    <article class="card orange">
+                        <div class="card-icon">03</div>
+                        <h3>Qwiic + matrix</h3>
+                        <p>Relay on I2C bus 1 (<code>Wire1</code>) at <code>0x11</code>; 8 × 13 matrix frame is exactly 13 bytes, LSB-first.</p>
+                    </article>
+                </div>
+
+                <div class="pill-row">
+                    <span class="pill">MPU: QRB2210 · Debian Linux</span>
+                    <span class="pill orange">MCU: STM32U585 · Arduino Core/Zephyr</span>
+                    <span class="pill green">Qwiic = I2C bus 1 · relay 0x11 · firmware 1</span>
+                    <span class="pill gray">16 RPC methods</span>
+                    <span class="pill gray">256-byte sketch buffer</span>
+                    <span class="pill gray">64-byte binary payload cap</span>
+                </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">No fallback</span>
+                    <p>
+                        If the Bridge or companion sketch is unavailable, header pins, buses, Qwiic, ADC, PWM,
+                        and matrix calls fail clearly. There is no fallback to Linux <code>gpiod</code>,
+                        <code>/dev/i2c-*</code>, <code>/dev/spidev*</code>, or local emulation.
+                    </p>
+                </div>
+            </section>
+
+            <section id="cheat-sheet">
+                <h2>Command cheat sheet</h2>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>PowerShell · from repository root</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code># Full deploy: publish app, compile/flash sketch, run relay cycle (5 s per channel)
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1
+
+# App-only run (companion sketch already deployed)
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1
+
+# Quick smoke test with an explicit address and short hold
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -SkipSketchDeploy -RelayAddress 17 -HoldSeconds 0.2
+
+# Clean remote staging after a successful run
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1 -CleanRemote</code></pre>
+                </div>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>UNO Q · inspect and verify</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code># Router and board facts
+systemctl is-active arduino-router
+ls -l /var/run/arduino-router.sock
+id
+tr -d '\0' &lt; /proc/device-tree/model; echo
+
+# Read the latest run log
+cat /home/arduino/meadow_deploy/relay-matrix-run.log
+
+# Confirm the flash user can reach the MCU debug pins
+test -r /dev/gpiochip1 &amp;&amp; test -w /dev/gpiochip1 &amp;&amp; echo ok</code></pre>
+                </div>
+            </section>
+
+            <section id="paths">
+                <h2>Files and paths</h2>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Location</th>
+                                <th>Path</th>
+                                <th>Purpose</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>Source/implementations/linux/samples/ArduinoUnoQRelayMatrix/</code></td>
+                                <td>.NET sample project, digit assets, deploy script, README, and this how-to.</td>
+                            </tr>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>.../samples/ArduinoUnoQRelayMatrix/deploy-unoq-relay-matrix.ps1</code></td>
+                                <td>Host publish, staging, sketch compile/flash, and container run script.</td>
+                            </tr>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>.../samples/ArduinoUnoQRelayMatrix/Assets/relay-{1..4}-13x8.packed.txt</code></td>
+                                <td>13-byte digit frames loaded at runtime (10, 14, 14, 14 lit pixels).</td>
+                            </tr>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>.../samples/ArduinoUnoQRelayMatrix/Program.cs</code></td>
+                                <td>Redirects the relay driver's <code>2.5.0.0</code> core assembly references to the local <code>1.0.0.0</code> builds.</td>
+                            </tr>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>Source/Directory.Packages.props</code></td>
+                                <td>Central package version for <code>Meadow.Foundation.Grove.Relays.4-ChannelSpdtRelay</code> <code>2.5.0</code> (plus Meadow <code>2.5.0</code> entries).</td>
+                            </tr>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>Source/implementations/linux/companion/ArduinoUnoQMeadowBridge/</code></td>
+                                <td>MCU companion sketch, <code>MeadowBridgeSupport.h</code>, <code>sketch.yaml</code>, protocol README.</td>
+                            </tr>
+                            <tr>
+                                <td>Host repo</td>
+                                <td><code>Source/implementations/linux/arduino-uno-q.md</code></td>
+                                <td>Platform capabilities, ownership rules, Bridge behavior, diagnostics.</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/home/arduino/meadow_deploy/relay-matrix/</code></td>
+                                <td>Staged complete publish folder.</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge/</code></td>
+                                <td>Staged companion sketch source (folder name matches <code>.ino</code>).</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/home/arduino/meadow_deploy/sketch-build/</code></td>
+                                <td>Arduino CLI build path; contains <code>ArduinoUnoQMeadowBridge.ino.elf-zsk.bin</code>.</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/home/arduino/meadow_deploy/relay-matrix-run.log</code></td>
+                                <td>Captured sample output from the app container.</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/var/run/arduino-router.sock</code></td>
+                                <td>Router Unix socket; typically <code>root:arduino-router</code> <code>0660</code>.</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/sys/class/leds/unoq:*</code></td>
+                                <td>Six Linux-owned onboard LED channels (not the matrix).</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/dev/ttyHS1</code></td>
+                                <td>Reserved router-to-MCU link. Never open directly from the app.</td>
+                            </tr>
+                            <tr>
+                                <td>UNO Q</td>
+                                <td><code>/opt/openocd/bin/openocd</code></td>
+                                <td>OpenOCD executable used for MCU flash/recovery.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="relay">
+                <h2>Relay bus, driver, and registers</h2>
+
+                <div class="card-grid">
+                    <article class="card">
+                        <h3>Bus and address</h3>
+                        <ul>
+                            <li>Qwiic connector = MCU <code>Wire1</code> = Meadow I2C bus <code>1</code>.</li>
+                            <li>Speed: <code>I2cBusSpeed.Standard</code> (<code>100000 Hz</code>).</li>
+                            <li>Verified board address: <code>0x11</code> (<code>17</code>). Driver constructor default is <code>17</code>; <code>DefaultI2cAddress</code> property reports <code>18</code>, so the sample passes <code>0x11</code> explicitly.</li>
+                            <li>Verified controller firmware version: <code>1</code>.</li>
+                        </ul>
+                    </article>
+                    <article class="card orange">
+                        <h3>Driver API</h3>
+                        <p><code>Meadow.Foundation.Grove.Relays.FourChannelSpdtRelay</code></p>
+                        <ul>
+                            <li><code>Relays</code>: <code>Relay[4]</code>; each has <code>State</code> (<code>RelayState.Open</code> / <code>RelayState.Closed</code>) and <code>Toggle()</code>.</li>
+                            <li><code>SetAllOff()</code>, <code>SetAllOn()</code></li>
+                            <li><code>GetFirmwareVersion()</code></li>
+                            <li><code>SetI2cAddress(byte)</code></li>
+                        </ul>
+                    </article>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Register</th>
+                                <th>Access</th>
+                                <th>Meaning</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>0x10</code> (<code>16</code>)</td>
+                                <td>Write</td>
+                                <td>Relay state bitmask: bit 0 = relay 1, bit 1 = relay 2, bit 2 = relay 3, bit 3 = relay 4. <code>0x00</code> = all open/off; <code>0x0F</code> = all closed/on. Driver writes this on construction (<code>0</code>), on every relay state change, and in <code>SetAllOff()</code>/<code>SetAllOn()</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>0x11</code> (<code>17</code>)</td>
+                                <td>Write</td>
+                                <td>I2C address change via <code>SetI2cAddress(byte)</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>0x13</code> (<code>19</code>)</td>
+                                <td>Read</td>
+                                <td>Firmware version via <code>GetFirmwareVersion()</code> (verified: <code>1</code>).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>.NET · sample usage</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>var i2cBus = Device.CreateI2cBus(1, I2cBusSpeed.Standard);
+var relay = new FourChannelSpdtRelay(i2cBus, 0x11);
+var firmware = relay.GetFirmwareVersion();
+relay.SetAllOff();
+relay.Relays[0].State = RelayState.Closed; // relay 1 on; write 0x10 bitmask
+relay.Relays[0].State = RelayState.Open;   // previous off before next closes</code></pre>
+                </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Core assembly binding</span>
+                    <p>
+                        Driver package <code>2.5.0</code> references core assemblies <code>2.5.0.0</code>; local
+                        builds are <code>1.0.0.0</code>. The csproj excludes package runtime assets and references
+                        only <code>4-ChannelSpdtRelay.dll</code>; <code>Program.cs</code> binds the driver's core
+                        references to the local app-folder assemblies. Do not copy <code>2.5.0</code> Meadow core
+                        runtime assemblies into the publish folder (causes cloud-startup <code>Method not found</code>)
+                        and do not omit <code>Meadow.Units</code> (causes assembly-load failure).
+                    </p>
+                </div>
+            </section>
+
+            <section id="rpc">
+                <h2>RPC methods</h2>
+                <p>
+                    All methods are under <code>meadow/unoq/v1/</code>. The companion sketch registers exactly
+                    16 handlers with <code>Bridge.provide(...)</code>. Parameters are positional MessagePack
+                    values.
+                </p>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Method suffix</th>
+                                <th>Parameters</th>
+                                <th>Result</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>info</code></td>
+                                <td>none</td>
+                                <td>string <code>"meadow/unoq/v1"</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>digital/configure</code></td>
+                                <td><code>int pin</code>, <code>int mode</code> (0=INPUT, 1=OUTPUT, 2=INPUT_PULLUP, 3=INPUT_PULLDOWN)</td>
+                                <td><code>bool</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>digital/write</code></td>
+                                <td><code>int pin</code>, <code>bool state</code></td>
+                                <td><code>bool</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>digital/read</code></td>
+                                <td><code>int pin</code></td>
+                                <td><code>bool</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>analog/read</code></td>
+                                <td><code>int pin</code> (14–19 for A0–A5)</td>
+                                <td>14-bit <code>int</code> (0–16383)</td>
+                            </tr>
+                            <tr>
+                                <td><code>pwm/write</code></td>
+                                <td><code>int pin</code>, <code>int duty</code> (0–255)</td>
+                                <td><code>bool</code>; fixed 500 Hz</td>
+                            </tr>
+                            <tr>
+                                <td><code>spi/configure</code></td>
+                                <td><code>int bus</code> (0), <code>int mode</code> (0–3), <code>int speedHz</code></td>
+                                <td><code>bool</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>spi/transfer</code></td>
+                                <td><code>int bus</code> (0), <code>bin tx</code> (≤ 64 bytes)</td>
+                                <td><code>bin rx</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>i2c/configure</code></td>
+                                <td><code>int bus</code> (0–2), <code>int speedHz</code></td>
+                                <td><code>bool</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>i2c/write</code></td>
+                                <td><code>int bus</code>, <code>int address</code> (0–127), <code>bin data</code> (≤ 64 bytes)</td>
+                                <td><code>int</code> bytes written</td>
+                            </tr>
+                            <tr>
+                                <td><code>i2c/read</code></td>
+                                <td><code>int bus</code>, <code>int address</code>, <code>int length</code> (0–64)</td>
+                                <td><code>bin data</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>i2c/exchange</code></td>
+                                <td><code>int bus</code>, <code>int address</code>, <code>bin writeData</code> (≤ 64), <code>int readLength</code> (0–64)</td>
+                                <td><code>bin data</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/begin</code></td>
+                                <td>none</td>
+                                <td><code>bool</code>; starts matrix session</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/frame</code></td>
+                                <td><code>bin frame</code> (exactly 13 bytes)</td>
+                                <td><code>bool</code>; requires begun state</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/clear</code></td>
+                                <td>none</td>
+                                <td><code>bool</code>; writes 13 zero bytes</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/end</code></td>
+                                <td>none</td>
+                                <td><code>bool</code>; ends session</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <p class="small muted">
+                    Pin notes: header digital pins are logical <code>0..21</code> (<code>D0..D21</code>);
+                    <code>A0..A5</code> are aliases of logical pins <code>14..19</code>. PWM-capable pins are
+                    <code>2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 21</code>. I2C bus 0 is header I2C
+                    (D20/D21), bus 1 is Qwiic, bus 2 is optional <code>Wire2</code> (shared with A5/A4).
+                </p>
+            </section>
+
+            <section id="errors">
+                <h2>Error codes</h2>
+
+                <h3>Sketch application errors</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Code</th>
+                                <th>Name</th>
+                                <th>Meaning</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>1001</code></td>
+                                <td>Invalid pin</td>
+                                <td>Pin outside the valid range for the operation.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1002</code></td>
+                                <td>Invalid parameter</td>
+                                <td>Bad mode, duty, bus, address, length, payload over 64 bytes, or matrix frame not 13 bytes.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1003</code></td>
+                                <td>Not PWM-capable</td>
+                                <td>Valid header pin but not in the UNO Q PWM-capable set.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1004</code></td>
+                                <td>SPI error</td>
+                                <td>SPI bus 0 not configured before transfer.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1005</code></td>
+                                <td>I2C error</td>
+                                <td>Bus not configured, write failed, or read-count mismatch. For this sample, often a missing/wrong-address relay board on Qwiic.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1006</code></td>
+                                <td>Matrix error</td>
+                                <td>Frame/clear before <code>matrix/begin</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1007</code></td>
+                                <td>Unsupported bus</td>
+                                <td>SPI bus not 0 or unsupported I2C bus. Qwiic is I2C bus 1.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1008</code></td>
+                                <td>Analog read error</td>
+                                <td>MCU <code>analogRead</code> returned an error after pin validation.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1009</code></td>
+                                <td>Bridge/handler not ready</td>
+                                <td>Bridge setup did not complete; handlers are inactive.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Router, RPCLite, transport, and runtime</h3>
+                <div class="callout">
+                    <span class="callout-title">Router code 2</span>
+                    <p>
+                        Arduino Router error code <code>2</code> means the method is not available (sketch
+                        missing/stopped or method never registered). On .NET it surfaces as
+                        <code>BridgeRpcException</code> with <code>IsMethodNotAvailable == true</code>.
+                    </p>
+                </div>
+                <ul>
+                    <li><strong>RPCLite built-ins:</strong> <code>0xFB</code> timeout, <code>0xFC</code> parsing error, <code>0xFD</code> malformed call (wrong arity/type), <code>0xFE</code> method not found, <code>0xFF</code> generic error.</li>
+                    <li><strong><code>BridgeTransportException</code>:</strong> socket missing, unreachable, not permitted, or disconnected.</li>
+                    <li><strong><code>BridgeTimeoutException</code>:</strong> no response within the call timeout.</li>
+                    <li><strong><code>BridgeProtocolException</code>:</strong> malformed/unexpected response or result validation failure.</li>
+                    <li><strong>Local wrapper:</strong> <code>ArgumentException</code> for a frame that is not 13 bytes; <code>InvalidOperationException</code> for frame/clear before begin.</li>
+                    <li><strong>Assembly loading:</strong> <code>FileNotFoundException</code>, <code>TypeLoadException</code>, or <code>MissingMethodException</code> indicate a deploy/assembly mismatch (missing <code>.deps.json</code>, missing local core DLL, or mixed <code>2.5.0</code>/<code>1.0.0.0</code> assemblies).</li>
+                </ul>
+            </section>
+
+            <section id="frames">
+                <h2>Matrix digit frame bytes</h2>
+                <p>
+                    The logical framebuffer is <strong>8 rows × 13 columns</strong>. The packed frame is
+                    <strong>13 bytes = 104 bits</strong>, row-major and LSB-first.
+                </p>
+
+                <div class="card-grid">
+                    <article class="card">
+                        <h3>Relay 1</h3>
+                        <p class="small muted">10 lit pixels</p>
+                        <div class="code-block" style="margin:0.5rem 0 0">
+                            <pre><code>40 00 0C 00 01 20 00 04 80 00 38 00 00</code></pre>
+                        </div>
+                    </article>
+                    <article class="card orange">
+                        <h3>Relay 2</h3>
+                        <p class="small muted">14 lit pixels</p>
+                        <div class="code-block" style="margin:0.5rem 0 0">
+                            <pre><code>E0 00 22 00 04 40 00 04 40 00 7C 00 00</code></pre>
+                        </div>
+                    </article>
+                    <article class="card">
+                        <h3>Relay 3</h3>
+                        <p class="small muted">14 lit pixels</p>
+                        <div class="code-block" style="margin:0.5rem 0 0">
+                            <pre><code>E0 00 22 00 04 60 00 10 20 02 38 00 00</code></pre>
+                        </div>
+                    </article>
+                    <article class="card orange">
+                        <h3>Relay 4</h3>
+                        <p class="small muted">14 lit pixels</p>
+                        <div class="code-block" style="margin:0.5rem 0 0">
+                            <pre><code>80 00 18 80 02 48 00 1F 00 01 20 00 00</code></pre>
+                        </div>
+                    </article>
+                </div>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>Packing formulas</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>i = row * 13 + column          // 0..103, row 0 top, column 0 left
+byteIndex = i / 8              // integer division
+bitInByte = i % 8              // LSB-first: bit 0 is 0x01
+led(i) = ((frame[byteIndex] &gt;&gt; bitInByte) &amp; 1) != 0</code></pre>
+                </div>
+
+                <div class="led-wrap">
+                    <div>
+                        <div class="led-grid led-panel compact" data-frame="40 00 0C 00 01 20 00 04 80 00 38 00 00" aria-label="Relay 1 digit frame rendered as 104 LED cells"></div>
+                        <div class="led-caption">1 · 10 lit</div>
+                    </div>
+                    <div>
+                        <div class="led-grid led-panel compact" data-frame="E0 00 22 00 04 40 00 04 40 00 7C 00 00" aria-label="Relay 2 digit frame rendered as 104 LED cells"></div>
+                        <div class="led-caption">2 · 14 lit</div>
+                    </div>
+                    <div>
+                        <div class="led-grid led-panel compact" data-frame="E0 00 22 00 04 60 00 10 20 02 38 00 00" aria-label="Relay 3 digit frame rendered as 104 LED cells"></div>
+                        <div class="led-caption">3 · 14 lit</div>
+                    </div>
+                    <div>
+                        <div class="led-grid led-panel compact" data-frame="80 00 18 80 02 48 00 1F 00 01 20 00 00" aria-label="Relay 4 digit frame rendered as 104 LED cells"></div>
+                        <div class="led-caption">4 · 14 lit</div>
+                    </div>
+                </div>
+
+                <p class="small muted">
+                    Digits are 5 columns wide and 7 rows tall, centered horizontally in the 13-column canvas with
+                    row 7 blank. The physical panel orientation has not been remotely/visually confirmed; verify
+                    with a physically observed board.
+                </p>
+            </section>
+
+            <section id="settings">
+                <h2>Settings and defaults</h2>
+
+                <h3>Sample environment variables</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Variable</th>
+                                <th>Default</th>
+                                <th>Behavior</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>MEADOW_RELAY_HOLD_SECONDS</code></td>
+                                <td><code>5</code></td>
+                                <td>Hold time per relay channel. Non-negative finite seconds; fractional values allowed; <code>0</code> advances immediately. Invalid/negative values warn and use the default.</td>
+                            </tr>
+                            <tr>
+                                <td><code>MEADOW_RELAY_I2C_ADDRESS</code></td>
+                                <td><code>0x11</code> (<code>17</code>)</td>
+                                <td>7-bit I2C address of the Grove relay board, decimal or <code>0x</code>-prefixed hex, <code>1..127</code>. Invalid values warn and use <code>0x11</code>.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Deploy script defaults</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Setting</th>
+                                <th>Default</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><code>Device</code></td><td><code>UNOQ02</code></td></tr>
+                            <tr><td><code>User</code></td><td><code>arduino</code></td></tr>
+                            <tr><td><code>IdentityFile</code></td><td><code>$env:USERPROFILE\.ssh\unoq02_ed25519</code></td></tr>
+                            <tr><td><code>RelayAddress</code></td><td><code>17</code> (<code>0x11</code>)</td></tr>
+                            <tr><td><code>HoldSeconds</code></td><td><code>5</code></td></tr>
+                            <tr><td><code>PostFlashDelaySeconds</code></td><td><code>6</code></td></tr>
+                            <tr><td><code>RemoteRoot</code></td><td><code>/home/arduino/meadow_deploy</code></td></tr>
+                            <tr><td><code>ContainerImage</code></td><td><code>ghcr.io/arduino/app-bricks/python-apps-base:0.14.1</code></td></tr>
+                            <tr><td><code>OpenOcd</code> / <code>OpenOcdDir</code> / <code>OpenOcdConfig</code></td><td><code>/opt/openocd/bin/openocd</code> / <code>/opt/openocd</code> / <code>openocd_gpiod.cfg</code></td></tr>
+                            <tr><td><code>Dotnet</code></td><td><code>dotnet</code></td></tr>
+                            <tr><td><code>SkipSketchDeploy</code>, <code>CleanRemote</code></td><td>off</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="runtime">
+                <h2>Container runtime recipe</h2>
+                <p>
+                    The deploy script runs the published app in a root container so it can open the router
+                    socket without changing host permissions. The important pieces are:
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>docker run · shape used by the script</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>timeout {{TIMEOUT}} docker run --rm --privileged --user 0:0 \
+  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+  -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
+  -v /usr/share/dotnet:/usr/share/dotnet:ro \
+  -v /usr/bin/ip:/usr/bin/ip:ro \
+  -v /usr/lib/aarch64-linux-gnu:/hostlib:ro \
+  -v /home/arduino/meadow_deploy/relay-matrix:/app:ro \
+  -e DOTNET_ROOT=/usr/share/dotnet \
+  -e DOTNET_ROLL_FORWARD=Major \
+  -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+  -e LD_LIBRARY_PATH=/hostlib \
+  -e MEADOW_RELAY_HOLD_SECONDS={{HOLD}} \
+  -e MEADOW_RELAY_I2C_ADDRESS={{RELAY_ADDRESS}} \
+  --entrypoint /usr/share/dotnet/dotnet \
+  ghcr.io/arduino/app-bricks/python-apps-base:0.14.1 \
+  /app/ArduinoUnoQRelayMatrix.dll</code></pre>
+                </div>
+
+                <p class="small muted">
+                    Timeout is <code>max(60, ceil(holdSeconds * 4) + 60)</code> seconds. Output is captured to
+                    <code>/home/arduino/meadow_deploy/relay-matrix-run.log</code> and printed after the container
+                    exits. The complete publish folder must include <code>ArduinoUnoQRelayMatrix.deps.json</code>
+                    alongside <code>System.Text.Json.dll</code>, the local <code>1.0.0.0</code> Meadow core
+                    assemblies, and <code>4-ChannelSpdtRelay.dll</code>.
+                </p>
+            </section>
+
+            <section id="glossary">
+                <h2>Glossary</h2>
+                <div class="card-grid">
+                    <article class="card plain">
+                        <h3>MPU</h3>
+                        <p>The QRB2210 running Debian Linux and the Meadow .NET application.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>MCU</h3>
+                        <p>The STM32U585 running Arduino Core/Zephyr, the headers, buses (including Qwiic <code>Wire1</code>), ADC, PWM, and LED matrix.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>Qwiic</h3>
+                        <p>The UNO Q's MCU-owned I2C connector, mapped to Meadow I2C bus <code>1</code> and MCU <code>Wire1</code>. The Grove relay board sits here at <code>0x11</code>.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>Arduino Router</h3>
+                        <p>The Linux service that owns the MCU link and routes MessagePack-RPC requests to registered Bridge methods.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>Bridge companion</h3>
+                        <p>The MCU sketch <code>ArduinoUnoQMeadowBridge</code> that registers <code>meadow/unoq/v1</code> handlers with <code>Bridge.provide(...)</code>.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>MessagePack-RPC</h3>
+                        <p>Requests <code>[0, id, method, args]</code>, responses <code>[1, id, error, result]</code>, notifications <code>[2, method, args]</code>.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>BridgeStatus</h3>
+                        <p>Immutable platform snapshot of probe state, socket path, protocol version, and unavailable reason.</p>
+                    </article>
+                    <article class="card plain">
+                        <h3>Assembly binding</h3>
+                        <p>The sample's csproj/Program.cs pair that lets the <code>2.5.0</code> relay driver use the local <code>1.0.0.0</code> Meadow core assemblies without mixing package runtime versions.</p>
+                    </article>
+                </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Voltage-domain reminder</span>
+                    <p>
+                        MPU SoC GPIO on JMISC is 1.8 V and interface-dedicated. Arduino UNO headers are 3.3 V
+                        MCU GPIO. Do not connect 3.3 V or 5 V header signals directly to MPU SoC GPIO, and connect
+                        the Grove relay board only to the Qwiic connector.
+                    </p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span>Arduino UNO Q relay matrix sample · static how-to guide</span>
+            <nav class="footer-links" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </footer>
+
+    <script src="assets/site.js"></script>
+</body>
+</html>

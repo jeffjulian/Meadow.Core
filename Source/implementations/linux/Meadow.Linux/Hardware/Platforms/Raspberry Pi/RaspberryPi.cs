@@ -97,6 +97,10 @@ public partial class RaspberryPi : Linux
     /// <inheritdoc/>
     public override ISpiBus CreateSpiBus(IPin clock, IPin mosi, IPin miso, SpiClockConfiguration.Mode mode, Frequency speed)
     {
+        ThrowIfLedPin(clock, "SPI bus");
+        ThrowIfLedPin(mosi, "SPI bus");
+        ThrowIfLedPin(miso, "SPI bus");
+
         // TODO: validate pins for both buses
 
         // just switch on the clock, assume they did the rest right
