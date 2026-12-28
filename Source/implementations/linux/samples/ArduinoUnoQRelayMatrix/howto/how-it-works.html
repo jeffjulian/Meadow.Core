@@ -61,7 +61,7 @@
                 <h2>Two processors, one board</h2>
                 <p class="lede">
                     The UNO Q is not a single Linux board with GPIO pins. It combines a Linux application processor
-                    with a separate microcontroller. Keeping those two worlds straight is the key to understanding
+                    with a separate microcontroller. eeeping those two worlds straight is the key to understanding
                     every failure mode in this sample.
                 </p>
 
@@ -124,7 +124,7 @@
                             <tr>
                                 <td>Six onboard LEDs (<code>unoq:user-red1</code>, etc.)</td>
                                 <td>Linux MPU</td>
-                                <td>Kernel LED class files under <code>/sys/class/leds/</code>. The <code>arduino</code> user needs the <code>gpiod</code> group.</td>
+                                <td>Kernel LED class files under <code>/sys/class/leds/</code>. The process account needs access (for example via the <code>gpiod</code> group).</td>
                             </tr>
                             <tr>
                                 <td><code>D0</code>–<code>D21</code>, <code>A0</code>–<code>A5</code></td>
@@ -327,7 +327,7 @@ notification: [2, method, [args...]]</code></pre>
                             <tr>
                                 <td><code>0x13</code> (<code>19</code>)</td>
                                 <td>Read firmware version</td>
-                                <td><code>GetFirmwareVersion()</code> returns the controller firmware byte. The verified board returns <code>1</code>.</td>
+                                <td><code>GetFirmwareVersion()</code> returns the controller firmware byte, which the sample logs at startup.</td>
                             </tr>
                         </tbody>
                     </table>
@@ -341,7 +341,7 @@ notification: [2, method, [args...]]</code></pre>
                     <pre><code>var i2cBus = Device.CreateI2cBus(1, I2cBusSpeed.Standard); // Qwiic via the Bridge
 var relay = new FourChannelSpdtRelay(i2cBus, 0x11);        // constructor writes 0x10 = 0
 
-var firmware = relay.GetFirmwareVersion();                 // reads register 0x13 (verified: 1)
+var firmware = relay.GetFirmwareVersion();                 // reads register 0x13 (value is logged)
 relay.SetAllOff();                                         // writes register 0x10 = 0
 
 relay.Relays[0].State = RelayState.Closed;                 // writes bit 0 into register 0x10
@@ -355,10 +355,10 @@ await companion.MatrixFrameAsync(digit2);</code></pre>
                     <span class="callout-title">Address 0x11 vs. DefaultI2cAddress</span>
                     <p>
                         The driver's <code>DefaultI2cAddress</code> property reports <code>18</code>, but its
-                        <code>FourChannelSpdtRelay(II2cBus, byte address = 17)</code> constructor default and the
-                        verified <code>UNOQ02</code> board are both <code>0x11</code> (<code>17</code>). The sample
-                        passes the address explicitly (from <code>MEADOW_RELAY_I2C_ADDRESS</code>, default
-                        <code>0x11</code>) so the intent is unambiguous.
+                        <code>FourChannelSpdtRelay(II2cBus, byte address = 17)</code> constructor default is
+                        <code>0x11</code> (<code>17</code>). The sample passes the address explicitly (from
+                        <code>MEADOW_RELAY_I2C_ADDRESS</code>, default <code>0x11</code>) so the intent is
+                        unambiguous.
                     </p>
                 </div>
 
@@ -366,7 +366,7 @@ await companion.MatrixFrameAsync(digit2);</code></pre>
                     <li><code>FourChannelSpdtRelay</code> exposes four <code>Relay</code> instances in <code>Relays[0..3]</code>; each has <code>State</code> (<code>RelayState.Open</code> or <code>RelayState.Closed</code>), and the driver also exposes <code>SetAllOff()</code>, <code>SetAllOn()</code>, <code>GetFirmwareVersion()</code>, and <code>SetI2cAddress(byte)</code>.</li>
                     <li>The driver constructor initializes all outputs off by writing register <code>0x10 = 0</code>, so a missing or misaddressed board fails immediately at construction with an I2C error through the Bridge.</li>
                     <li>Each relay state change is one small I2C register write through the companion sketch's <code>i2c/write</code> RPC; firmware read is one <code>i2c/read</code> RPC. All fit within the 64-byte payload cap.</li>
-                    <li><strong>Verified hardware:</strong> Grove 4-Channel SPDT Relay on <code>UNOQ02</code> Qwiic bus <code>1</code> at <code>0x11</code>, <code>100000 Hz</code>, firmware version <code>1</code>.</li>
+                    <li><strong>Default setup:</strong> Grove 4-Channel SPDT Relay on Qwiic bus <code>1</code> at <code>0x11</code>, <code>100000 Hz</code>; the sample logs the firmware version read from register <code>0x13</code>.</li>
                 </ul>
             </section>
 
@@ -591,7 +591,7 @@ Relay 4 (13 bytes, 14 lit):
                 <p>
                     If the probe fails, the platform records <code>Unavailable</code> with an actionable reason,
                     leaves the pinout LED-only, and returns <code>false</code> without throwing for expected Bridge
-                    failures. Header pin lookups then throw <code>KeyNotFoundException</code> including the
+                    failures. Header pin lookups then throw <code>eeyNotFoundException</code> including the
                     availability reason. Bridge-dependent APIs throw a clear
                     <code>PlatformNotSupportedException</code> explaining that the resource requires the Arduino
                     Bridge / MCU sketch.

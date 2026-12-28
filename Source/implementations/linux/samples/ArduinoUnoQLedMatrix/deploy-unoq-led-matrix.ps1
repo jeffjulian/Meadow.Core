@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param(
-    [string]$Device = 'UNOQ02',
-    [string]$User = 'arduino',
-    [string]$IdentityFile = "$env:USERPROFILE\.ssh\unoq02_ed25519",
+    [Parameter(Mandatory = $true)]
+    [string]$Device,
+    [string]$User = '',
+    [string]$IdentityFile = '',
     [ValidateSet('logo', 'corner', 'orientation')]
     [string]$Pattern = 'logo',
     [ValidateRange(0.0, 3600.0)]
@@ -10,17 +11,70 @@ param(
     [switch]$SkipSketchDeploy,
     [ValidateRange(0, 120)]
     [int]$PostFlashDelaySeconds = 6,
-    [string]$RemoteRoot = '/home/arduino/meadow_deploy',
-    [string]$ContainerImage = 'ghcr.io/arduino/app-bricks/python-apps-base:0.14.1',
-    [string]$OpenOcd = '/opt/openocd/bin/openocd',
-    [string]$OpenOcdDir = '/opt/openocd',
-    [string]$OpenOcdConfig = 'openocd_gpiod.cfg',
+    [Parameter(Mandatory = $true)]
+    [string]$RemoteRoot,
+    [Parameter(Mandatory = $true)]
+    [string]$ContainerImage,
+    [string]$OpenOcd = '',
+    [string]$OpenOcdDir = '',
+    [string]$OpenOcdConfig = '',
+    [string]$GpioChipPath = '',
     [string]$Dotnet = 'dotnet',
     [switch]$CleanRemote
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Device)) {
+    throw 'Device must not be empty. Supply the SSH host name or IP address with -Device.'
+}
+
+if ([string]::IsNullOrWhiteSpace($RemoteRoot) -or -not $RemoteRoot.StartsWith('/') -or $RemoteRoot.TrimEnd('/') -eq '') {
+    throw 'RemoteRoot must be a non-root absolute path on the board.'
+}
+
+if ([string]::IsNullOrWhiteSpace($ContainerImage)) {
+    throw 'ContainerImage must not be empty. Supply the board runtime image with -ContainerImage.'
+}
+
+if (-not $SkipSketchDeploy) {
+    $missingSketchParameters = @()
+    if ([string]::IsNullOrWhiteSpace($OpenOcd)) { $missingSketchParameters += '-OpenOcd' }
+    if ([string]::IsNullOrWhiteSpace($OpenOcdDir)) { $missingSketchParameters += '-OpenOcdDir' }
+    if ([string]::IsNullOrWhiteSpace($OpenOcdConfig)) { $missingSketchParameters += '-OpenOcdConfig' }
+    if ([string]::IsNullOrWhiteSpace($GpioChipPath)) { $missingSketchParameters += '-GpioChipPath' }
+
+    if ($missingSketchParameters.Count -gt 0) {
+        throw "Missing sketch deployment parameters: $($missingSketchParameters -join ', '). Supply them or use -SkipSketchDeploy."
+    }
+}
+
+function Assert-SingleQuoteSafe {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $true)]
+        [string]$Value
+    )
+
+    if ($Value -match "['\r\n]") {
+        throw "$Name contains a single quote or line break, which is not allowed in remote shell paths or names: $Value"
+    }
+}
+
+Assert-SingleQuoteSafe -Name 'Device' -Value $Device
+if (-not [string]::IsNullOrWhiteSpace($User)) {
+    Assert-SingleQuoteSafe -Name 'User' -Value $User
+}
+Assert-SingleQuoteSafe -Name 'RemoteRoot' -Value $RemoteRoot
+Assert-SingleQuoteSafe -Name 'ContainerImage' -Value $ContainerImage
+if (-not $SkipSketchDeploy) {
+    Assert-SingleQuoteSafe -Name 'OpenOcd' -Value $OpenOcd
+    Assert-SingleQuoteSafe -Name 'OpenOcdDir' -Value $OpenOcdDir
+    Assert-SingleQuoteSafe -Name 'OpenOcdConfig' -Value $OpenOcdConfig
+    Assert-SingleQuoteSafe -Name 'GpioChipPath' -Value $GpioChipPath
+}
 
 $scriptStart = Get-Date
 $script:stepNumber = 0
@@ -54,7 +108,7 @@ if (-not $SkipSketchDeploy -and -not (Test-Path -LiteralPath (Join-Path $sketchD
     throw "Companion sketch not found under: $sketchDir"
 }
 
-if (-not (Test-Path -LiteralPath $IdentityFile -PathType Leaf)) {
+if (-not [string]::IsNullOrWhiteSpace($IdentityFile) -and -not (Test-Path -LiteralPath $IdentityFile -PathType Leaf)) {
     throw "SSH identity file not found: $IdentityFile"
 }
 
@@ -65,11 +119,14 @@ foreach ($command in @('ssh', 'scp', $Dotnet)) {
 }
 
 $sshArgs = @(
-    '-i', $IdentityFile,
-    '-o', 'IdentitiesOnly=yes',
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=10'
 )
+if (-not [string]::IsNullOrWhiteSpace($IdentityFile)) {
+    $sshArgs = @('-i', $IdentityFile, '-o', 'IdentitiesOnly=yes') + $sshArgs
+}
+
+$sshTarget = if ([string]::IsNullOrWhiteSpace($User)) { $Device } else { "$User@$Device" }
 
 $remoteRootPath = $RemoteRoot.TrimEnd('/')
 $appRemoteDir = "$remoteRootPath/led-matrix"
@@ -83,7 +140,7 @@ function Invoke-RemoteBash {
         [string]$Command
     )
 
-    & ssh @sshArgs "$User@$Device" $Command
+    & ssh @sshArgs $sshTarget $Command
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "Remote command failed on $Device with exit code $exitCode."
@@ -98,7 +155,7 @@ function Copy-ToRemote {
         [string]$RemotePath
     )
 
-    & scp @sshArgs -r $LocalPath "${User}@${Device}:$RemotePath"
+    & scp @sshArgs -r $LocalPath "${sshTarget}:$RemotePath"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to copy '$LocalPath' to '$RemotePath' on $Device."
     }
@@ -183,8 +240,8 @@ test -f "$flash_cfg"
 test -s "$loader_elf"
 test -x '{{OPENOCD}}'
 test -f '{{OPENOCD_DIR}}/{{OPENOCD_CONFIG}}'
-test -r /dev/gpiochip1
-test -w /dev/gpiochip1
+test -r '{{GPIO_CHIP_PATH}}'
+test -w '{{GPIO_CHIP_PATH}}'
 
 echo "Loader: $loader_elf"
 echo "Flash config: $flash_cfg"
@@ -200,7 +257,8 @@ echo "Sketch: $sketch_bin"
         Replace('{{SKETCH_BUILD}}', $sketchBuildDir).
         Replace('{{OPENOCD}}', $OpenOcd).
         Replace('{{OPENOCD_DIR}}', $OpenOcdDir).
-        Replace('{{OPENOCD_CONFIG}}', $OpenOcdConfig)
+        Replace('{{OPENOCD_CONFIG}}', $OpenOcdConfig).
+        Replace('{{GPIO_CHIP_PATH}}', $GpioChipPath)
     Invoke-RemoteBash $flashScript
     Write-Host '    OpenOCD flash/reset completed.'
 
@@ -251,7 +309,7 @@ $runScript = $runScript.
     Replace('{{IMAGE}}', $ContainerImage).
     Replace('{{REMOTE_LOG}}', $remoteRunLog)
 
-& ssh @sshArgs "$User@$Device" $runScript
+& ssh @sshArgs $sshTarget $runScript
 $runExitCode = $LASTEXITCODE
 if ($runExitCode -ne 0) {
     throw "LED matrix test failed with exit code $runExitCode. Remote log: ${Device}:$remoteRunLog"

@@ -80,7 +80,7 @@ The digits are 5 columns wide and 7 rows tall, centered horizontally in the 13-c
 
 ## Orientation caveat
 
-**Physical panel orientation has not been visually confirmed on hardware.** The companion accepted all four packed frames through `matrix/begin`, `matrix/frame`, `matrix/clear`, and `matrix/end` on `UNOQ02`, but the device has no usable camera or remote visual observer. Depending on how the panel is mounted and scanned, the digits may appear rotated, mirrored, or reordered (for example serpentine scanning). Verify the physical panel with the orientation pattern in the LED matrix sample and adjust the grids/packed bytes if your mounting requires it.
+**Physical panel orientation has not been visually confirmed on hardware.** The companion accepts all four packed frames through `matrix/begin`, `matrix/frame`, `matrix/clear`, and `matrix/end`, but a remote verification setup may have no usable camera or visual observer. Depending on how the panel is mounted and scanned, the digits may appear rotated, mirrored, or reordered (for example serpentine scanning). Verify the physical panel with the orientation pattern in the LED matrix sample and adjust the grids/packed bytes if your mounting requires it.
 
 ## Decoding / verification
 

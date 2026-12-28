@@ -64,7 +64,7 @@ public class MeadowApp : App<ArduinoUnoQ>
                 "Deploy and start the companion sketch from Source/implementations/linux/companion/ArduinoUnoQMeadowBridge so the " +
                 $"'{ArduinoUnoQCompanion.ProtocolVersion}' protocol (including '{ArduinoUnoQCompanion.InfoMethod}') is registered with arduino-router, " +
                 "ensure arduino-router is running, and ensure this process has permission to access the router Unix socket " +
-                $"('{bridgeStatus.SocketPath ?? ArduinoRouterClient.DefaultSocketPath}', typically root:arduino-router 0660, so the arduino user may need approved socket access). " +
+                $"('{bridgeStatus.SocketPath ?? ArduinoRouterClient.DefaultSocketPath}', typically root:arduino-router 0660, so the board account may need approved socket access). " +
                 $"Unavailable reason: {bridgeStatus.UnavailableReason ?? CompanionUnavailableFallbackReason}");
             Environment.ExitCode = 1;
             return;

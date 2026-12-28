@@ -19,7 +19,7 @@ The sketch registers every operation with `Bridge.provide(...)` in `setup()`. Th
 | `Arduino_RPClite` | **0.4.0 or newer required** | The sketch uses `RpcResponseWrapper<T>` and `throw_err(...)`. Installed **0.3.1 lacks `RpcResponseWrapper<T>` and will not compile this sketch**; 0.4.0 was used for verification and contains the required API. |
 | `MsgPack` | **0.4.2** | MessagePack serialization/types used by RPClite (`MsgPack::bin_t`, `MsgPack::str_t`) |
 | `Arduino_LED_Matrix` | **0.1.3** (built into the `arduino:zephyr` core) | Header lives in the core's `libraries/Arduino_LED_Matrix`; it is not a separate user library and is therefore not listed in `sketch.yaml` |
-| Transitive libraries on the verified board | `ArxContainer` 0.7.0, `ArxTypeTraits` 0.3.2, `DebugLog` 0.8.4 | Pulled in by `MsgPack`/RPClite; no direct sketch usage, pinned in `sketch.yaml` for profile builds |
+| Transitive libraries for the pinned profile | `ArxContainer` 0.7.0, `ArxTypeTraits` 0.3.2, `DebugLog` 0.8.4 | Pulled in by `MsgPack`/RPClite; no direct sketch usage, pinned in `sketch.yaml` for profile builds |
 
 > **RPClite version note:** the originally requested dependency baseline was `Arduino_RouterBridge 0.4.4`, `Arduino_RPClite 0.3.1`, `MsgPack 0.4.2`, and built-in `Arduino_LED_Matrix 0.1.3`. However, 0.3.1's `wrapper.h` only supports plain/void return values. This sketch requires the application-error wrapper, so use `Arduino_RPClite >= 0.4.0` (for example, upgrade it in Library Manager or with `arduino-cli lib install "Arduino_RPClite@0.4.0"` or newer). If the build fails with `'RpcResponseWrapper' was not declared`, the compiler selected 0.3.1.
 

@@ -121,7 +121,7 @@
                             <tr>
                                 <td><code>SSH identity file not found</code></td>
                                 <td>Host argument</td>
-                                <td>Pass <code>-IdentityFile</code> with the correct key path or place the key at the default path.</td>
+                                <td>Pass <code>-IdentityFile</code> with an existing key path, or omit it to use your SSH agent/config.</td>
                             </tr>
                             <tr>
                                 <td>SSH refuses or times out</td>
@@ -179,9 +179,9 @@
                                 <td>Arduino_RPClite 0.3.1 is too old. Use the <code>--profile default</code> build with <code>sketch.yaml</code>, which pins RPClite 0.4.0.</td>
                             </tr>
                             <tr>
-                                <td>OpenOCD cannot access <code>/dev/gpiochip1</code></td>
+                                <td>OpenOCD cannot access <code>&lt;gpio-chip-path&gt;</code></td>
                                 <td>Flash permissions</td>
-                                <td>Run flashing as the <code>arduino</code> user (member of <code>gpiod</code>) and verify read/write access. Do not use the wrong flash script or offset.</td>
+                                <td>Run flashing with an account that can read/write <code>&lt;gpio-chip-path&gt;</code> (for example a member of the <code>gpiod</code> group). Do not use the wrong flash script or offset.</td>
                             </tr>
                             <tr>
                                 <td>App exits 0 but the matrix looks dark or rotated</td>
@@ -197,7 +197,7 @@
                 <h2>Check host and deploy output</h2>
                 <p>
                     If the script stops before touching the board, the problem is local. Confirm the project
-                    builds, the SSH key exists, and the publish output is complete.
+                    builds, any supplied identity file exists, and the publish output is complete.
                 </p>
 
                 <div class="code-block">
@@ -205,14 +205,14 @@
                         <span>PowerShell · host checks</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
-                    <pre><code># Confirm the key exists
-Test-Path "$env:USERPROFILE\.ssh\unoq02_ed25519"
+                    <pre><code># Confirm the key exists when using -IdentityFile
+Test-Path "&lt;identity-file&gt;"
 
 # Build the sample directly and read the first real error
 dotnet build Source/implementations/linux/samples/ArduinoUnoQLedMatrix/ArduinoUnoQLedMatrix.csproj
 
-# Confirm the board is reachable over SSH
-ssh -i "$env:USERPROFILE\.ssh\unoq02_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes arduino@UNOQ02 "uname -a; id"</code></pre>
+# Confirm the board is reachable over SSH (add -i "&lt;identity-file&gt;" -o IdentitiesOnly=yes when using -IdentityFile)
+ssh -o BatchMode=yes &lt;board-user&gt;@&lt;device&gt; "uname -a; id"</code></pre>
                 </div>
 
                 <div class="callout warn">
@@ -259,12 +259,11 @@ docker info --format '{{.ServerVersion}}'</code></pre>
                 <div class="callout">
                     <span class="callout-title">Host user vs. container access</span>
                     <p>
-                        On the verified board the socket is <code>root:arduino-router</code> mode
-                        <code>0660</code>, and the host <code>arduino</code> user is not in the
-                        <code>arduino-router</code> group. The deploy script therefore runs the sample in a
-                        root container with the socket bind-mounted. If you run the app directly as
-                        <code>arduino</code> and it cannot open the socket, that is expected on this setup;
-                        use the script rather than weakening socket permissions.
+                        The socket is typically <code>root:arduino-router</code> mode <code>0660</code>.
+                        If the host account is not in the <code>arduino-router</code> group, the deploy script
+                        runs the sample in a root container with the socket bind-mounted. If you run the app
+                        directly and it cannot open the socket, use the script rather than weakening socket
+                        permissions.
                     </p>
                 </div>
             </section>
@@ -308,21 +307,21 @@ docker info --format '{{.ServerVersion}}'</code></pre>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code>arduino-cli compile --profile default \
-  --build-path /home/arduino/meadow_deploy/sketch-build \
-  /home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge
+  --build-path &lt;remote-root&gt;/sketch-build \
+  &lt;remote-root&gt;/ArduinoUnoQMeadowBridge
 
-test -s /home/arduino/meadow_deploy/sketch-build/ArduinoUnoQMeadowBridge.ino.elf-zsk.bin \
+test -s &lt;remote-root&gt;/sketch-build/ArduinoUnoQMeadowBridge.ino.elf-zsk.bin \
   &amp;&amp; echo "sketch binary present"
 
 # Check that the flash user can reach the MCU debug pins
-test -r /dev/gpiochip1 &amp;&amp; test -w /dev/gpiochip1 \
-  &amp;&amp; echo "gpiochip1 readable/writable"</code></pre>
+test -r &lt;gpio-chip-path&gt; &amp;&amp; test -w &lt;gpio-chip-path&gt; \
+  &amp;&amp; echo "debug GPIO readable/writable"</code></pre>
                 </div>
 
                 <div class="callout danger">
                     <span class="callout-title">Do not use arduino-flash.sh</span>
                     <p>
-                        <code>/opt/openocd/bin/arduino-flash.sh</code> hardcodes the sketch offset
+                        <code>arduino-flash.sh</code> hardcodes the sketch offset
                         <code>0x80F0000</code>, which is wrong for this build, and may leave the MCU halted on
                         failure. Use the official <code>flash_sketch.cfg</code> flow at
                         <code>0x8100000</code> and make sure the MCU is reset/resumed afterward.
@@ -382,7 +381,8 @@ LED matrix ended.</code></pre>
                     <span class="callout-title">Checking orientation without guessing</span>
                     <p>
                         Run the corner pattern and hold it long enough to observe:
-                        <code>.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -SkipSketchDeploy -Pattern corner -HoldSeconds 10</code>.
+                        run <code>deploy-unoq-led-matrix.ps1</code> with the required target parameters plus
+                        <code>-SkipSketchDeploy -Pattern corner -HoldSeconds 10</code>.
                         The logical top-left “L” has four lit pixels at <code>(0,0)</code>,
                         <code>(0,1)</code>, <code>(0,2)</code>, and <code>(1,0)</code>, packed as
                         <code>07 20 00 00 00 00 00 00 00 00 00 00 00</code>. If the L appears rotated or
@@ -525,7 +525,7 @@ LED matrix ended.</code></pre>
                         <h3>OpenOCD stops early</h3>
                         <p>
                             Check that the loader ELF, sketch binary, and <code>flash_sketch.cfg</code> all exist
-                            and are non-empty, and that the run can read/write <code>/dev/gpiochip1</code>. The
+                            and are non-empty, and that the run can read/write <code>&lt;gpio-chip-path&gt;</code>. The
                             script uses the installed Zephyr core automatically.
                         </p>
                     </article>
@@ -564,7 +564,7 @@ LED matrix ended.</code></pre>
                     </li>
                     <li>
                         <strong>The full remote run log</strong>
-                        <code>/home/arduino/meadow_deploy/led-matrix-run.log</code> contains the Bridge status,
+                        <code>&lt;remote-root&gt;/led-matrix-run.log</code> contains the Bridge status,
                         frame bytes, RPC progress, and cleanup result.
                     </li>
                     <li>
@@ -582,7 +582,8 @@ LED matrix ended.</code></pre>
                 <div class="callout success">
                     <span class="callout-title">Quick isolation trick</span>
                     <p>
-                        If a full deploy fails, rerun with <code>-SkipSketchDeploy -HoldSeconds 1</code>. If
+                        If a full deploy fails, rerun with the required target parameters plus
+                        <code>-SkipSketchDeploy -HoldSeconds 1</code>. If
                         that succeeds, the problem is in sketch compilation/flashing or the post-flash state. If
                         it fails the same way, the problem is in the app publish/staging, router socket, or
                         companion registration.

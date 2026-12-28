@@ -104,16 +104,25 @@
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code># Full deploy: publish app, compile/flash sketch, run logo
-.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -Pattern logo -HoldSeconds 15
+.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 `
+  -Device &lt;device&gt; -RemoteRoot &lt;remote-root&gt; -ContainerImage &lt;container-image&gt; `
+  -OpenOcd &lt;openocd&gt; -OpenOcdDir &lt;openocd-dir&gt; -OpenOcdConfig &lt;openocd-config&gt; `
+  -GpioChipPath &lt;gpio-chip-path&gt; -Pattern logo -HoldSeconds 15
 
 # App-only run (companion sketch already deployed)
-.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -SkipSketchDeploy -Pattern corner -HoldSeconds 5
+.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 `
+  -Device &lt;device&gt; -RemoteRoot &lt;remote-root&gt; -ContainerImage &lt;container-image&gt; `
+  -SkipSketchDeploy -Pattern corner -HoldSeconds 5
 
 # Quick smoke test
-.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1
+.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 `
+  -Device &lt;device&gt; -RemoteRoot &lt;remote-root&gt; -ContainerImage &lt;container-image&gt; `
+  -SkipSketchDeploy -HoldSeconds 1
 
 # Clean remote staging after a successful run
-.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1 -CleanRemote</code></pre>
+.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 `
+  -Device &lt;device&gt; -RemoteRoot &lt;remote-root&gt; -ContainerImage &lt;container-image&gt; `
+  -SkipSketchDeploy -HoldSeconds 1 -CleanRemote</code></pre>
                 </div>
 
                 <div class="code-block">
@@ -128,10 +137,10 @@ id
 tr -d '\0' &lt; /proc/device-tree/model; echo
 
 # Read the latest run log
-cat /home/arduino/meadow_deploy/led-matrix-run.log
+cat &lt;remote-root&gt;/led-matrix-run.log
 
 # Confirm the flash user can reach the MCU debug pins
-test -r /dev/gpiochip1 &amp;&amp; test -w /dev/gpiochip1 &amp;&amp; echo ok</code></pre>
+test -r &lt;gpio-chip-path&gt; &amp;&amp; test -w &lt;gpio-chip-path&gt; &amp;&amp; echo ok</code></pre>
                 </div>
             </section>
 
@@ -175,22 +184,22 @@ test -r /dev/gpiochip1 &amp;&amp; test -w /dev/gpiochip1 &amp;&amp; echo ok</cod
                             </tr>
                             <tr>
                                 <td>UNO Q</td>
-                                <td><code>/home/arduino/meadow_deploy/led-matrix/</code></td>
+                                <td><code>&lt;remote-root&gt;/led-matrix/</code></td>
                                 <td>Staged complete publish folder.</td>
                             </tr>
                             <tr>
                                 <td>UNO Q</td>
-                                <td><code>/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge/</code></td>
+                                <td><code>&lt;remote-root&gt;/ArduinoUnoQMeadowBridge/</code></td>
                                 <td>Staged companion sketch source (folder name matches <code>.ino</code>).</td>
                             </tr>
                             <tr>
                                 <td>UNO Q</td>
-                                <td><code>/home/arduino/meadow_deploy/sketch-build/</code></td>
+                                <td><code>&lt;remote-root&gt;/sketch-build/</code></td>
                                 <td>Arduino CLI build path; contains <code>ArduinoUnoQMeadowBridge.ino.elf-zsk.bin</code>.</td>
                             </tr>
                             <tr>
                                 <td>UNO Q</td>
-                                <td><code>/home/arduino/meadow_deploy/led-matrix-run.log</code></td>
+                                <td><code>&lt;remote-root&gt;/led-matrix-run.log</code></td>
                                 <td>Captured sample output from the app container.</td>
                             </tr>
                             <tr>
@@ -210,7 +219,7 @@ test -r /dev/gpiochip1 &amp;&amp; test -w /dev/gpiochip1 &amp;&amp; echo ok</cod
                             </tr>
                             <tr>
                                 <td>UNO Q</td>
-                                <td><code>/opt/openocd/bin/openocd</code></td>
+                                <td><code>&lt;openocd&gt;</code></td>
                                 <td>OpenOCD executable used for MCU flash/recovery.</td>
                             </tr>
                         </tbody>
@@ -482,7 +491,7 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
                     </table>
                 </div>
 
-                <h3>Deploy script defaults</h3>
+                <h3>Deploy script parameters and defaults</h3>
                 <div class="table-wrap">
                     <table>
                         <thead>
@@ -492,15 +501,17 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr><td><code>Device</code></td><td><code>UNOQ02</code></td></tr>
-                            <tr><td><code>User</code></td><td><code>arduino</code></td></tr>
-                            <tr><td><code>IdentityFile</code></td><td><code>$env:USERPROFILE\.ssh\unoq02_ed25519</code></td></tr>
+                            <tr><td><code>Device</code></td><td>required</td></tr>
+                            <tr><td><code>User</code></td><td>(none)</td></tr>
+                            <tr><td><code>IdentityFile</code></td><td>(none)</td></tr>
                             <tr><td><code>Pattern</code></td><td><code>logo</code></td></tr>
                             <tr><td><code>HoldSeconds</code></td><td><code>15</code></td></tr>
                             <tr><td><code>PostFlashDelaySeconds</code></td><td><code>6</code></td></tr>
-                            <tr><td><code>RemoteRoot</code></td><td><code>/home/arduino/meadow_deploy</code></td></tr>
-                            <tr><td><code>ContainerImage</code></td><td><code>ghcr.io/arduino/app-bricks/python-apps-base:0.14.1</code></td></tr>
-                            <tr><td><code>OpenOcd</code> / <code>OpenOcdDir</code> / <code>OpenOcdConfig</code></td><td><code>/opt/openocd/bin/openocd</code> / <code>/opt/openocd</code> / <code>openocd_gpiod.cfg</code></td></tr>
+                            <tr><td><code>RemoteRoot</code></td><td>required</td></tr>
+                            <tr><td><code>ContainerImage</code></td><td>required</td></tr>
+                            <tr><td><code>OpenOcd</code> / <code>OpenOcdDir</code> / <code>OpenOcdConfig</code></td><td>required for full deploy</td></tr>
+                            <tr><td><code>GpioChipPath</code></td><td>required for full deploy</td></tr>
+                            <tr><td><code>Dotnet</code></td><td><code>dotnet</code></td></tr>
                             <tr><td><code>SkipSketchDeploy</code>, <code>CleanRemote</code></td><td>off</td></tr>
                         </tbody>
                     </table>
@@ -525,20 +536,20 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
   -v /usr/share/dotnet:/usr/share/dotnet:ro \
   -v /usr/bin/ip:/usr/bin/ip:ro \
   -v /usr/lib/aarch64-linux-gnu:/hostlib:ro \
-  -v /home/arduino/meadow_deploy/led-matrix:/app:ro \
+  -v &lt;remote-root&gt;/led-matrix:/app:ro \
   -e DOTNET_ROOT=/usr/share/dotnet \
   -e DOTNET_ROLL_FORWARD=Major \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
   -e LD_LIBRARY_PATH=/hostlib \
   -e MEADOW_MATRIX_HOLD_SECONDS={{HOLD}} \
   --entrypoint /usr/share/dotnet/dotnet \
-  ghcr.io/arduino/app-bricks/python-apps-base:0.14.1 \
+  &lt;container-image&gt; \
   /app/ArduinoUnoQLedMatrix.dll</code></pre>
                 </div>
 
                 <p class="small muted">
                     Timeout is <code>max(60, ceil(holdSeconds) + 60)</code> seconds. Output is captured to
-                    <code>/home/arduino/meadow_deploy/led-matrix-run.log</code> and printed after the container
+                    <code>&lt;remote-root&gt;/led-matrix-run.log</code> and printed after the container
                     exits. The complete publish folder must include <code>ArduinoUnoQLedMatrix.deps.json</code>
                     alongside <code>System.Text.Json.dll</code>.
                 </p>

@@ -207,8 +207,7 @@
                         <strong>Open Qwiic bus 1 and the relay driver</strong>
                         It creates I2C bus <code>1</code> at <code>100 kHz</code> through the Bridge, constructs
                         <code>FourChannelSpdtRelay</code> at <code>0x11</code>, reads the firmware version from
-                        register <code>0x13</code> (verified board returns <code>1</code>), and turns all relays
-                        off.
+                        register <code>0x13</code> (logging the returned value), and turns all relays off.
                     </li>
                     <li>
                         <strong>Begin the matrix session</strong>
@@ -231,9 +230,11 @@
                     <span class="callout-title">Looking for the first command?</span>
                     <p>
                         From the repository root on a Windows development machine, run
-                        <code>.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1</code>.
+                        <code>.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1</code>
+                        with the required <code>-Device</code>, <code>-RemoteRoot</code>, and <code>-ContainerImage</code>
+                        parameters, plus the sketch deployment parameters unless <code>-SkipSketchDeploy</code> is set.
                         Use <code>-SkipSketchDeploy -HoldSeconds 1</code> when the companion sketch is already
-                        running and you want a quick smoke test. See <a href="deploy.html">Deploy</a> for
+                        running and you want a quick smoke test. See <a href="deploy.html">Deploy</a> for all
                         parameters and expected progress messages.
                     </p>
                 </div>

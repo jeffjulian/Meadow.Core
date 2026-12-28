@@ -27,11 +27,11 @@ The pages are self-contained (local CSS/JavaScript and bundled IBM Plex fonts) w
 
 ## Requirements
 
-- An Arduino UNO Q board running Linux on the MPU with the `arduino` user and .NET 8 available.
+- An Arduino UNO Q board running Linux on the MPU, an account that can run the sample/deployment tooling, and .NET 8 available.
 - The UNO Q companion sketch deployed and started so the `meadow/unoq/v1` protocol (including `meadow/unoq/v1/info`) is registered with `arduino-router`.
   - Source and full deployment/RPC documentation: [`../../companion/ArduinoUnoQMeadowBridge/README.md`](../../companion/ArduinoUnoQMeadowBridge/README.md)
 - `arduino-router` running on the Linux MPU. The Meadow Bridge client connects to `/var/run/arduino-router.sock`.
-- Router socket permissions: the socket is typically owned by `root:arduino-router` with mode `0660`. The `arduino` user must have approved access to the socket (for example via the appropriate group membership configured on the board). Do not bypass this with a world-writable socket; if the process cannot access the socket, the Bridge probe fails with `BridgeTransportException` and the sample reports it clearly.
+- Router socket permissions: the socket is typically owned by `root:arduino-router` with mode `0660`. The account running the sample must have approved access to the socket (for example via the appropriate group membership configured on the board). Do not bypass this with a world-writable socket; if the process cannot access the socket, the Bridge probe fails with `BridgeTransportException` and the sample reports it clearly.
 - No matrix access is attempted until the companion sketch has registered `meadow/unoq/v1/info`, `matrix/begin`, `matrix/frame`, `matrix/clear`, and `matrix/end`. Do not use the Arduino Serial Monitor as an application data channel; `arduino-router` owns `/dev/ttyHS1`.
 
 ## Deploy and start the companion sketch
@@ -51,7 +51,7 @@ arduino-cli compile --fqbn arduino:zephyr:unoq \
 
 Deploy/upload/start the sketch through the Arduino App tooling or IDE (as described in the [companion sketch README](../../companion/ArduinoUnoQMeadowBridge/README.md)). The sketch must be running and its `setup()` must have completed successfully; if `Bridge.begin()` or a `Bridge.provide(...)` registration fails, the sketch halts and `meadow/unoq/v1/info` is not available. Start/restart the sketch after `arduino-router` is running.
 
-## Build and run the .NET sample as `arduino`
+## Build and run the .NET sample
 
 Build from the repository root:
 
@@ -59,7 +59,7 @@ Build from the repository root:
 dotnet build Source/implementations/linux/samples/ArduinoUnoQLedMatrix/ArduinoUnoQLedMatrix.csproj
 ```
 
-The build copies `app.config.yaml` and the `Assets/` folder (including `Assets/wilderness-logo-13x8.packed.txt`) next to the output assembly. On the UNO Q, run the built output as the `arduino` user (use the board's approved mechanism to switch/run as `arduino`):
+The build copies `app.config.yaml` and the `Assets/` folder (including `Assets/wilderness-logo-13x8.packed.txt`) next to the output assembly. On the UNO Q, run the built output with the account you use for board deployment (use the board's approved mechanism to switch/run as that account):
 
 ```bash
 dotnet Source/implementations/linux/samples/ArduinoUnoQLedMatrix/bin/Debug/net8.0/ArduinoUnoQLedMatrix.dll
@@ -80,12 +80,12 @@ Run from the output/deployment directory (or use the full path to the DLL) so th
 | `MEADOW_MATRIX_HOLD_SECONDS` | `15` | How long to keep the frame displayed before clearing and ending the matrix. Any non-negative finite number of seconds is accepted; `0` holds no delay and clears immediately. Fractional values such as `0.5` are allowed. Invalid/negative values log a warning and fall back to the default. |
 | `MEADOW_MATRIX_TEST_PATTERN` | unset | Set to `corner` or `orientation` to display the orientation test pattern instead of the logo. Any other non-empty value logs a warning and displays the logo. |
 
-Examples:
+Examples (replace `<board-user>` if using `sudo`):
 
 ```bash
-sudo -u arduino env MEADOW_MATRIX_HOLD_SECONDS=0 dotnet ArduinoUnoQLedMatrix.dll
-sudo -u arduino env MEADOW_MATRIX_HOLD_SECONDS=30 dotnet ArduinoUnoQLedMatrix.dll
-sudo -u arduino env MEADOW_MATRIX_TEST_PATTERN=corner MEADOW_MATRIX_HOLD_SECONDS=10 dotnet ArduinoUnoQLedMatrix.dll
+sudo -u <board-user> env MEADOW_MATRIX_HOLD_SECONDS=0 dotnet ArduinoUnoQLedMatrix.dll
+sudo -u <board-user> env MEADOW_MATRIX_HOLD_SECONDS=30 dotnet ArduinoUnoQLedMatrix.dll
+sudo -u <board-user> env MEADOW_MATRIX_TEST_PATTERN=corner MEADOW_MATRIX_HOLD_SECONDS=10 dotnet ArduinoUnoQLedMatrix.dll
 ```
 
 ## Deploy, flash, and test from a Windows host
@@ -94,14 +94,30 @@ sudo -u arduino env MEADOW_MATRIX_TEST_PATTERN=corner MEADOW_MATRIX_HOLD_SECONDS
 
 ```powershell
 # Full deployment: publish, compile/flash the companion sketch, and run the logo
-.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -Pattern logo -HoldSeconds 15
+.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 `
+  -Device <device> `
+  -RemoteRoot <remote-root> `
+  -ContainerImage <container-image> `
+  -OpenOcd <openocd> `
+  -OpenOcdDir <openocd-dir> `
+  -OpenOcdConfig <openocd-config> `
+  -GpioChipPath <gpio-chip-path> `
+  -Pattern logo -HoldSeconds 15
 
 # App-only run when the companion sketch is already deployed
-.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 -SkipSketchDeploy -Pattern corner -HoldSeconds 5
+.\Source\implementations\linux\samples\ArduinoUnoQLedMatrix\deploy-unoq-led-matrix.ps1 `
+  -Device <device> `
+  -RemoteRoot <remote-root> `
+  -ContainerImage <container-image> `
+  -SkipSketchDeploy -Pattern corner -HoldSeconds 5
 ```
 
-Defaults: device `UNOQ02`, SSH user `arduino`, identity file `$env:USERPROFILE\.ssh\unoq02_ed25519`, remote staging root `/home/arduino/meadow_deploy`, and image `ghcr.io/arduino/app-bricks/python-apps-base:0.14.1`. Use `-Device`, `-User`, `-IdentityFile`, `-RemoteRoot`, and `-ContainerImage` to override them. Other options:
+Required parameters: `-Device`, `-RemoteRoot` (a non-root absolute path on the board), and `-ContainerImage` (an image already available on the board). `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, and `-GpioChipPath` are also required unless `-SkipSketchDeploy` is set; supply the paths discovered on your board's installation. `-User` and `-IdentityFile` are optional; when omitted, SSH uses the default target user and key configuration. Optional defaults are pattern `logo`, hold `15` seconds, post-flash delay `6` seconds, `-Dotnet dotnet`, and no remote cleanup.
 
+Other options:
+
+- `-User <user>` sets the SSH target user (`<user>@<device>`); when omitted, the target is `<device>`.
+- `-IdentityFile <path>` supplies a private key to `ssh` and `scp`; when omitted, no `-i` or `IdentitiesOnly` argument is added.
 - `-Pattern logo|corner|orientation` selects the logo or orientation test frame.
 - `-HoldSeconds <0.0..3600.0>` sets the frame hold duration.
 - `-SkipSketchDeploy` skips sketch staging/compilation/flashing and only publishes/runs the sample.
@@ -110,10 +126,10 @@ Defaults: device `UNOQ02`, SSH user `arduino`, identity file `$env:USERPROFILE\.
 
 What the script does:
 
-1. Runs `dotnet publish -c Release` and copies the entire publish folder to `/home/arduino/meadow_deploy/led-matrix`. Deploying the whole folder, including `ArduinoUnoQLedMatrix.deps.json`, is required: `Meadow.Linux` references `System.Text.Json` 9.0.2 (`System.Text.Json.dll` assembly version `9.0.0.0`), and the .NET host will not probe the app directory for that assembly without the `.deps.json` entry. Copying `System.Text.Json.dll` by itself without the matching `.deps.json` produces `FileNotFoundException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.0'`.
-2. Unless `-SkipSketchDeploy` is set, copies the companion sketch to `/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge`, compiles it on the device with `arduino-cli compile --profile default --build-path /home/arduino/meadow_deploy/sketch-build`, and flashes the resulting `.ino.elf-zsk.bin` with the official `flash_sketch.cfg` via `/opt/openocd/bin/openocd` (loader at its configured address, sketch at `0x8100000`) and resumes the MCU. The script does **not** use `/opt/openocd/bin/arduino-flash.sh`, which hardcodes the wrong sketch offset (`0x80F0000`) and can leave the MCU halted on failure.
-3. Runs the sample inside `docker run --privileged --user 0:0` with read-only bind mounts for `/sys/firmware/devicetree/base`, `/var/run/arduino-router.sock`, `/usr/share/dotnet`, `/usr/bin/ip`, the host ARM64 libraries, and the staged app. The root container is needed because the host `arduino` user is not in the `arduino-router` group and cannot open the router socket directly; no product code or socket permissions are changed.
-4. Writes the sample output to `/home/arduino/meadow_deploy/led-matrix-run.log` on the device and exits non-zero if the sample fails.
+1. Runs `dotnet publish -c Release` and copies the entire publish folder to `<remote-root>/led-matrix`. Deploying the whole folder, including `ArduinoUnoQLedMatrix.deps.json`, is required: `Meadow.Linux` references `System.Text.Json` 9.0.2 (`System.Text.Json.dll` assembly version `9.0.0.0`), and the .NET host will not probe the app directory for that assembly without the `.deps.json` entry. Copying `System.Text.Json.dll` by itself without the matching `.deps.json` produces `FileNotFoundException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.0'`.
+2. Unless `-SkipSketchDeploy` is set, copies the companion sketch to `<remote-root>/ArduinoUnoQMeadowBridge`, compiles it on the device with `arduino-cli compile --profile default --build-path <remote-root>/sketch-build`, and flashes the resulting `.ino.elf-zsk.bin` with the official `flash_sketch.cfg` via `<openocd>` (using scripts directory `<openocd-dir>`, board config `<openocd-config>`, and debug GPIO access through `<gpio-chip-path>`). The loader is taken from the installed Zephyr core, the sketch is placed at `0x8100000`, and the MCU is resumed. Do not use the board's `arduino-flash.sh` helper, which hardcodes the wrong sketch offset (`0x80F0000`) and can leave the MCU halted on failure.
+3. Runs the sample inside `docker run --privileged --user 0:0` with read-only bind mounts for `/sys/firmware/devicetree/base`, `/var/run/arduino-router.sock`, `/usr/share/dotnet`, `/usr/bin/ip`, the host ARM64 libraries, and the staged app. The root container can open the router socket regardless of host account group membership; no product code or socket permissions are changed.
+4. Writes the sample output to `<remote-root>/led-matrix-run.log` on the device and exits non-zero if the sample fails.
 
 Do not paste only some files from `bin/Release/net8.0` or `dotnet publish` into a deployment directory. Always copy the complete publish output so the runtime config, `.deps.json`, native assets, `Assets/`, and `app.config.yaml` stay together.
 
@@ -138,16 +154,16 @@ Setting `MEADOW_MATRIX_TEST_PATTERN=corner` (or `orientation`) sends a known asy
 
 Use this pattern to identify where row 0/column 0 and the row/column directions physically appear on the mounted panel.
 
-## Hardware verification status
+## Hardware verification expectations
 
-Verified on `UNOQ02` on 2026-12-28 after a device reboot, using the rebuilt Release sample and the running companion sketch:
+On a working UNO Q setup with the companion sketch running:
 
-- The companion persisted across the reboot: `meadow/unoq/v1/info` returned protocol version `meadow/unoq/v1`, Bridge state was `Available`, and the platform exposed 34 pins.
-- The logo run (`MEADOW_MATRIX_HOLD_SECONDS=1`) exited with code `0` and logged `matrix/begin`, `matrix/frame` with the 13-byte logo (`40 00 0C 98 33 FB A6 BB 32 E6 C7 27 20`, 45 lit pixels), `matrix/clear`, and `matrix/end` all succeeding.
-- The orientation-pattern run (`MEADOW_MATRIX_TEST_PATTERN=corner`, `MEADOW_MATRIX_HOLD_SECONDS=1`) exited with code `0` and logged `matrix/begin`, `matrix/frame` with the 13-byte top-left `L` pattern (`07 20 00 00 00 00 00 00 00 00 00 00 00`), `matrix/clear`, and `matrix/end` all succeeding.
-- The companion/router hardware harness passed all 29 checks with 0 failures and exit code `0`, including matrix begin/frame/clear/end, local 12-byte rejection, sketch error `1002` for an invalid frame length, and sketch error `1006` for frame/clear before begin.
+- The companion registers `meadow/unoq/v1/info`, Bridge state reports `Available`, and the platform exposes the expected header/pin set.
+- A logo run logs `matrix/begin`, `matrix/frame` with the 13-byte logo (`40 00 0C 98 33 FB A6 BB 32 E6 C7 27 20`, 45 lit pixels), `matrix/clear`, and `matrix/end`, and exits with code `0`.
+- An orientation-pattern run (`MEADOW_MATRIX_TEST_PATTERN=corner`) logs the 13-byte top-left `L` pattern (`07 20 00 00 00 00 00 00 00 00 00 00 00`) and exits with code `0`.
+- Companion protocol checks cover matrix begin/frame/clear/end, local 12-byte rejection, sketch error `1002` for an invalid frame length, and sketch error `1006` for frame/clear before begin.
 
-**Limitation:** the device has no usable camera or human visual observer for remote verification. The Bridge RPCs accept the frames and the sample completes cleanly, but the physical row/column orientation, observed brightness, and visual clear behavior of the mounted panel have **not** been visually confirmed. Use the orientation test pattern and the documented packing to verify/adjust orientation on a physically observed board.
+**Limitation:** the device has no usable camera or human visual observer for remote verification. Bridge RPC success confirms the frames were accepted, but the physical row/column orientation, observed brightness, and visual clear behavior of the mounted panel must be verified on a physically observed board. Use the orientation test pattern and the documented packing to verify/adjust orientation there.
 
 ## Frame and RPC limits
 

@@ -62,7 +62,7 @@
                 <p class="lede">
                     You need a working SSH path to the board, a host with the .NET SDK, and a board that has the
                     Arduino Router, Docker, Arduino CLI, and OpenOCD already installed. The script checks its
-                    host-side inputs and stops early if the SSH key or required commands are missing.
+                    host-side inputs and stops early if required parameters, an optional supplied key path, or required host commands are missing.
                 </p>
 
                 <div class="card-grid">
@@ -71,8 +71,8 @@
                         <h3>Windows development machine</h3>
                         <ul>
                             <li>PowerShell with <code>ssh</code>, <code>scp</code>, and <code>dotnet</code> on <code>PATH</code>.</li>
-                            <li>SSH key access to the board as the <code>arduino</code> user.</li>
-                            <li>The default key path is <code>$env:USERPROFILE\.ssh\unoq02_ed25519</code>.</li>
+                            <li>SSH access to the board as <code>&lt;board-user&gt;</code> (or your configured SSH target).</li>
+                            <li>Supply a private key with <code>-IdentityFile &lt;identity-file&gt;</code>, or omit it to use your SSH agent/config.</li>
                         </ul>
                     </article>
                     <article class="card orange">
@@ -80,10 +80,10 @@
                         <h3>Arduino UNO Q running Linux</h3>
                         <ul>
                             <li><code>arduino-router</code> is installed and active.</li>
-                            <li>Docker can run the <code>python-apps-base</code> container image already present on the board.</li>
+                            <li>Docker can run the container image supplied through <code>-ContainerImage</code>.</li>
                             <li><code>arduino-cli</code> has the <code>arduino:zephyr</code> UNO Q core; the sketch's <code>sketch.yaml</code> pins the library versions.</li>
-                            <li>OpenOCD is at <code>/opt/openocd/bin/openocd</code> and the <code>arduino</code> user can read/write <code>/dev/gpiochip1</code> (via the <code>gpiod</code> group).</li>
-                            <li>A Grove 4-Channel SPDT Relay is connected to the <strong>Qwiic</strong> connector at I2C address <code>0x11</code> (verified board firmware version <code>1</code>).</li>
+                            <li>OpenOCD (<code>&lt;openocd&gt;</code>, scripts in <code>&lt;openocd-dir&gt;</code>, config <code>&lt;openocd-config&gt;</code>) is installed, and the flash account can read/write <code>&lt;gpio-chip-path&gt;</code> (for example via the <code>gpiod</code> group).</li>
+                            <li>A Grove 4-Channel SPDT Relay is connected to the <strong>Qwiic</strong> connector at I2C address <code>0x11</code>; the firmware version is read from register <code>0x13</code>.</li>
                         </ul>
                     </article>
                 </div>
@@ -91,11 +91,10 @@
                 <div class="callout warn">
                     <span class="callout-title">Do not fix socket permissions with chmod 666</span>
                     <p>
-                        On the verified board, <code>/var/run/arduino-router.sock</code> is
-                        <code>root:arduino-router</code> mode <code>0660</code>, and the host <code>arduino</code>
-                        user is not in the <code>arduino-router</code> group. The deploy script works around this
-                        at runtime with a root container and bind mounts; it does not change socket permissions or
-                        product code. Keep it that way.
+                        The socket is typically owned by <code>root:arduino-router</code> with mode
+                        <code>0660</code>. If the host account is not in the <code>arduino-router</code> group,
+                        the deploy script works around this at runtime with a root container and bind mounts; it
+                        does not change socket permissions or product code. Keep it that way.
                     </p>
                 </div>
             </section>
@@ -115,10 +114,15 @@
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code># Full deployment: publish, compile/flash the companion sketch, and run the relay cycle
-.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 `
+  -Device &lt;device&gt; -RemoteRoot &lt;remote-root&gt; -ContainerImage &lt;container-image&gt; `
+  -OpenOcd &lt;openocd&gt; -OpenOcdDir &lt;openocd-dir&gt; -OpenOcdConfig &lt;openocd-config&gt; `
+  -GpioChipPath &lt;gpio-chip-path&gt;
 
 # App-only smoke test when the companion sketch is already deployed
-.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 -SkipSketchDeploy -HoldSeconds 1</code></pre>
+.\Source\implementations\linux\samples\ArduinoUnoQRelayMatrix\deploy-unoq-relay-matrix.ps1 `
+  -Device &lt;device&gt; -RemoteRoot &lt;remote-root&gt; -ContainerImage &lt;container-image&gt; `
+  -SkipSketchDeploy -HoldSeconds 1</code></pre>
                 </div>
 
                 <div class="callout success">
@@ -135,8 +139,9 @@
             <section id="options">
                 <h2>Options and defaults</h2>
                 <p>
-                    All parameters have defaults for the verified <code>UNOQ02</code> setup. Override only what
-                    differs on your machine or board.
+                    Required parameters have no defaults: supply the target device, remote staging root,
+                    container image, and sketch deployment paths for your board. Other parameters have defaults;
+                    override only what differs on your machine or board.
                 </p>
 
                 <div class="table-wrap">
@@ -151,18 +156,18 @@
                         <tbody>
                             <tr>
                                 <td><code>-Device</code></td>
-                                <td><code>UNOQ02</code></td>
-                                <td>SSH host name or IP address of the UNO Q.</td>
+                                <td><code>required</code></td>
+                                <td>SSH host name or IP address of the UNO Q (for example <code>&lt;device&gt;</code>).</td>
                             </tr>
                             <tr>
                                 <td><code>-User</code></td>
-                                <td><code>arduino</code></td>
-                                <td>SSH user on the UNO Q.</td>
+                                <td><code>(none)</code></td>
+                                <td>Optional SSH user; when omitted the SSH target is <code>&lt;device&gt;</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>-IdentityFile</code></td>
-                                <td><code>$env:USERPROFILE\.ssh\unoq02_ed25519</code></td>
-                                <td>Private key used by <code>ssh</code> and <code>scp</code>.</td>
+                                <td><code>(none)</code></td>
+                                <td>Optional private key used by <code>ssh</code> and <code>scp</code>; when omitted no <code>-i</code> or <code>IdentitiesOnly</code> argument is passed.</td>
                             </tr>
                             <tr>
                                 <td><code>-RelayAddress</code></td>
@@ -186,13 +191,13 @@
                             </tr>
                             <tr>
                                 <td><code>-RemoteRoot</code></td>
-                                <td><code>/home/arduino/meadow_deploy</code></td>
-                                <td>Remote staging root for the app, sketch source, sketch build output, and run log.</td>
+                                <td><code>required</code></td>
+                                <td>Non-root absolute remote staging root for the app, sketch source, sketch build output, and run log.</td>
                             </tr>
                             <tr>
                                 <td><code>-ContainerImage</code></td>
-                                <td><code>ghcr.io/arduino/app-bricks/python-apps-base:0.14.1</code></td>
-                                <td>Container image used to run the published app.</td>
+                                <td><code>required</code></td>
+                                <td>Container image already available on the board, used to run the published app.</td>
                             </tr>
                             <tr>
                                 <td><code>-CleanRemote</code></td>
@@ -201,8 +206,13 @@
                             </tr>
                             <tr>
                                 <td><code>-OpenOcd</code>, <code>-OpenOcdDir</code>, <code>-OpenOcdConfig</code></td>
-                                <td><code>/opt/openocd/bin/openocd</code>, <code>/opt/openocd</code>, <code>openocd_gpiod.cfg</code></td>
-                                <td>OpenOCD executable, scripts directory, and board config used for flashing.</td>
+                                <td><code>required</code> for full deploy</td>
+                                <td>OpenOCD executable, scripts directory, and board config used for flashing; required unless <code>-SkipSketchDeploy</code> is set.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-GpioChipPath</code></td>
+                                <td><code>required</code> for full deploy</td>
+                                <td>Debug GPIO character device path used for flashing; required unless <code>-SkipSketchDeploy</code> is set.</td>
                             </tr>
                             <tr>
                                 <td><code>-Dotnet</code></td>
@@ -234,21 +244,21 @@
                     </li>
                     <li>
                         <strong>Prepare the remote staging root</strong>
-                        Creates <code>/home/arduino/meadow_deploy</code> and removes the previous staged app and
+                        Creates <code>&lt;remote-root&gt;</code> and removes the previous staged app and
                         run log. In a full deploy it also removes the previous companion sketch source and
                         sketch build directory.
                     </li>
                     <li>
                         <strong>Copy the complete publish folder</strong>
                         Uses <code>scp</code> to copy everything to
-                        <code>/home/arduino/meadow_deploy/relay-matrix</code>. Copying the folder as a unit keeps
+                        <code>&lt;remote-root&gt;/relay-matrix</code>. Copying the folder as a unit keeps
                         the DLLs, <code>.deps.json</code>, native assets, and asset files together.
                     </li>
                     <li>
                         <strong>Stage and compile the companion sketch</strong>
                         Unless <code>-SkipSketchDeploy</code> is set, copies the sketch folder to
-                        <code>/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge</code> and runs
-                        <code>arduino-cli compile --profile default --build-path /home/arduino/meadow_deploy/sketch-build</code>
+                        <code>&lt;remote-root&gt;/ArduinoUnoQMeadowBridge</code> and runs
+                        <code>arduino-cli compile --profile default --build-path &lt;remote-root&gt;/sketch-build</code>
                         on the UNO Q. The folder name matches the <code>.ino</code> file name, which Arduino
                         build tools require.
                     </li>
@@ -256,7 +266,7 @@
                         <strong>Flash the MCU with OpenOCD</strong>
                         Finds the installed Zephyr core, its loader ELF, and its
                         <code>flash_sketch.cfg</code>. Runs OpenOCD with
-                        <code>openocd_gpiod.cfg</code>, the loader, the sketch binary, and
+                        <code>&lt;openocd-config&gt;</code>, the loader, the sketch binary, and
                         <code>flash_sketch.cfg</code>, which places the sketch at <code>0x8100000</code> and
                         resets/resumes the MCU.
                     </li>
@@ -270,7 +280,7 @@
                         for the device tree, router socket, .NET runtime, <code>ip</code>, host ARM64 libraries,
                         and staged app. It passes <code>MEADOW_RELAY_HOLD_SECONDS</code> and
                         <code>MEADOW_RELAY_I2C_ADDRESS</code>, captures output to
-                        <code>/home/arduino/meadow_deploy/relay-matrix-run.log</code>, prints it, and reports
+                        <code>&lt;remote-root&gt;/relay-matrix-run.log</code>, prints it, and reports
                         <code>RELAY_MATRIX_EXIT=0</code> on success.
                     </li>
                     <li>
@@ -283,10 +293,9 @@
                 <div class="callout">
                     <span class="callout-title">Why a root container?</span>
                     <p>
-                        The host <code>arduino</code> user does not have access to the
-                        <code>root:arduino-router</code> socket on the verified board. The runtime container
-                        runs as root so it can open the socket bind mount. This is a deployment detail, not a
-                        change to socket ownership or product behavior.
+                        The host account may not have access to the <code>root:arduino-router</code> socket.
+                        The runtime container runs as root so it can open the socket bind mount. This is a
+                        deployment detail, not a change to socket ownership or product behavior.
                     </p>
                 </div>
             </section>
@@ -301,38 +310,38 @@
 
                 <div class="code-block">
                     <div class="code-head">
-                        <span>Example progress output</span>
+                        <span>Illustrative progress output</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
-                    <pre><code>[12:02:13] Step 1: Publishing relay matrix sample locally
-    Configuration: Release; relay address: 0x11; hold per channel: 5 s; output: C:\Users\you\AppData\Local\Temp\meadow-unoq-relay-matrix-publish
+                    <pre><code>[hh:mm:ss] Step 1: Publishing relay matrix sample locally
+    Configuration: Release; relay address: 0x11; hold per channel: 5 s; output: &lt;temp&gt;\meadow-unoq-relay-matrix-publish
     Running dotnet publish (output streams below)...
     Publish completed: ...
-[12:02:35] Step 2: Preparing remote staging directory on UNOQ02:/home/arduino/meadow_deploy
+[hh:mm:ss] Step 2: Preparing remote staging directory on &lt;device&gt;:&lt;remote-root&gt;
     Removing the previous staged app, run log, companion sketch source, and sketch build directory.
     Remote staging directory is ready.
-[12:02:36] Step 3: Staging published sample to UNOQ02:/home/arduino/meadow_deploy/relay-matrix
-    Copying 78 files (20.1 MB) with scp, including deps.json, runtime assets, app.config.yaml, Assets/, and the Grove relay driver. The transfer may appear silent for up to a minute.
+[hh:mm:ss] Step 3: Staging published sample to &lt;device&gt;:&lt;remote-root&gt;/relay-matrix
+    Copying &lt;N&gt; files (&lt;size&gt; MB) with scp, including deps.json, runtime assets, app.config.yaml, Assets/, and the Grove relay driver. The transfer may appear silent for up to a minute.
     Published sample staged.
-[12:03:04] Step 4: Staging companion sketch to UNOQ02:/home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge
+[hh:mm:ss] Step 4: Staging companion sketch to &lt;device&gt;:&lt;remote-root&gt;/ArduinoUnoQMeadowBridge
     Copying ...\companion\ArduinoUnoQMeadowBridge with scp.
     Companion sketch staged.
-[12:03:05] Step 5: Compiling companion sketch on UNOQ02 with arduino-cli
-    Profile: default; build path: /home/arduino/meadow_deploy/sketch-build. Compilation can take a few minutes; wait for the next step message after the compiler output.
+[hh:mm:ss] Step 5: Compiling companion sketch on &lt;device&gt; with arduino-cli
+    Profile: default; build path: &lt;remote-root&gt;/sketch-build. Compilation can take a few minutes; wait for the next step message after the compiler output.
     Companion sketch compiled successfully.
-[12:04:44] Step 6: Flashing companion sketch to the STM32 MCU on UNOQ02 via OpenOCD
+[hh:mm:ss] Step 6: Flashing companion sketch to the STM32 MCU on &lt;device&gt; via OpenOCD
     Verifies or writes the Zephyr loader and the sketch at 0x8100000 using flash_sketch.cfg, then resets and resumes the MCU. Wait for OpenOCD to print 'shutdown command invoked'.
     OpenOCD flash/reset completed.
-[12:04:52] Step 7: Waiting for the MCU sketch and Arduino Router to become ready
+[hh:mm:ss] Step 7: Waiting for the MCU sketch and Arduino Router to become ready
     Waiting 6 seconds before running the sample.
     Post-flash wait complete.
-[12:04:59] Step 8: Running relay matrix sample on UNOQ02
-    Container output is captured to UNOQ02:/home/arduino/meadow_deploy/relay-matrix-run.log and printed when the container exits. Expected wait: up to 80 seconds (four channels at 5 s plus startup and cleanup).
+[hh:mm:ss] Step 8: Running relay matrix sample on &lt;device&gt;
+    Container output is captured to &lt;device&gt;:&lt;remote-root&gt;/relay-matrix-run.log and printed when the container exits. Expected wait: up to 80 seconds (four channels at 5 s plus startup and cleanup).
     ...
     RELAY_MATRIX_EXIT=0
     Sample run completed with exit code 0.
 
-Relay matrix test succeeded in 170.1 seconds. Remote log: UNOQ02:/home/arduino/meadow_deploy/relay-matrix-run.log</code></pre>
+Relay matrix test succeeded in &lt;elapsed&gt; seconds. Remote log: &lt;device&gt;:&lt;remote-root&gt;/relay-matrix-run.log</code></pre>
                 </div>
 
                 <p class="small muted">
@@ -378,13 +387,13 @@ Relay matrix test succeeded in 170.1 seconds. Remote log: UNOQ02:/home/arduino/m
                         <span>PowerShell · inspect the remote log</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
-                    <pre><code>ssh -i "$env:USERPROFILE\.ssh\unoq02_ed25519" `
-    -o IdentitiesOnly=yes -o BatchMode=yes arduino@UNOQ02 `
-    "cat /home/arduino/meadow_deploy/relay-matrix-run.log"</code></pre>
+                    <pre><code># Add -i "&lt;identity-file&gt;" -o IdentitiesOnly=yes when using -IdentityFile
+ssh -o BatchMode=yes &lt;board-user&gt;@&lt;device&gt; `
+    "cat &lt;remote-root&gt;/relay-matrix-run.log"</code></pre>
                 </div>
                 <p class="small muted">
                     Short version:
-                    <code>ssh -i "$env:USERPROFILE\.ssh\unoq02_ed25519" arduino@UNOQ02 "tail -n 45 /home/arduino/meadow_deploy/relay-matrix-run.log"</code>
+                    <code>ssh &lt;board-user&gt;@&lt;device&gt; "tail -n 45 &lt;remote-root&gt;/relay-matrix-run.log"</code>
                 </p>
             </section>
 
@@ -408,29 +417,28 @@ Relay matrix test succeeded in 170.1 seconds. Remote log: UNOQ02:/home/arduino/m
 MEADOW_RELAY_I2C_ADDRESS=0x11 MEADOW_RELAY_HOLD_SECONDS=1 dotnet ArduinoUnoQRelayMatrix.dll</code></pre>
                 </div>
                 <p class="small muted">
-                    On the verified board the host <code>arduino</code> user cannot open the router socket
-                    directly. Use the deploy script's root container unless your board has approved socket
-                    access configured; do not weaken socket permissions just to make the direct command work.
-                    Run from the output folder so <code>Assets/</code> and <code>app.config.yaml</code> are next
-                    to the DLL.
+                    If the host account cannot open the router socket directly, use the deploy script's root
+                    container unless your board has approved socket access configured; do not weaken socket
+                    permissions just to make the direct command work. Run from the output folder so
+                    <code>Assets/</code> and <code>app.config.yaml</code> are next to the DLL.
                 </p>
 
                 <h3>Compile and flash the companion sketch on the board</h3>
                 <div class="code-block">
                     <div class="code-head">
-                        <span>UNO Q · arduino user</span>
+                        <span>UNO Q · flash account</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code># Compile with the pinned sketch profile
 arduino-cli compile --profile default \
-  --build-path /home/arduino/meadow_deploy/sketch-build \
-  /home/arduino/meadow_deploy/ArduinoUnoQMeadowBridge
+  --build-path &lt;remote-root&gt;/sketch-build \
+  &lt;remote-root&gt;/ArduinoUnoQMeadowBridge
 
-# Flash with the official flow (run with access to /dev/gpiochip1, e.g. as arduino)
+# Flash with the official flow (run with access to &lt;gpio-chip-path&gt;, as the flash account)
 core_root="$(find "$HOME/.arduino15/packages/arduino/hardware/zephyr" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-/opt/openocd/bin/openocd -s /opt/openocd -f openocd_gpiod.cfg \
+&lt;openocd&gt; -s &lt;openocd-dir&gt; -f &lt;openocd-config&gt; \
   -c "set filename0 $core_root/firmwares/zephyr-arduino_uno_q_stm32u585xx.elf" \
-  -c "set filename1 /home/arduino/meadow_deploy/sketch-build/ArduinoUnoQMeadowBridge.ino.elf-zsk.bin" \
+  -c "set filename1 &lt;remote-root&gt;/sketch-build/ArduinoUnoQMeadowBridge.ino.elf-zsk.bin" \
   -f "$core_root/variants/arduino_uno_q_stm32u585xx/flash_sketch.cfg"</code></pre>
                 </div>
 
@@ -474,7 +482,7 @@ core_root="$(find "$HOME/.arduino15/packages/arduino/hardware/zephyr" -mindepth 
                                 </td>
                             </tr>
                             <tr>
-                                <td>Use the verified Qwiic bus and relay address (<code>0x11</code>) unless your board differs</td>
+                                <td>Use the Qwiic bus and relay address (<code>0x11</code>) unless your board differs</td>
                                 <td>
                                     The relay board is MCU-owned on Qwiic (<code>Wire1</code>, Meadow bus 1), not on
                                     Linux <code>/dev/i2c-*</code>. A missing board or wrong address fails at driver
@@ -487,7 +495,7 @@ core_root="$(find "$HOME/.arduino15/packages/arduino/hardware/zephyr" -mindepth 
                                 <td>Use the official <code>flash_sketch.cfg</code> OpenOCD flow</td>
                                 <td>
                                     It places the sketch at <code>0x8100000</code> and resets/resumes the MCU.
-                                    Do not use <code>/opt/openocd/bin/arduino-flash.sh</code>: it hardcodes the
+                                    Do not use <code>arduino-flash.sh</code>: it hardcodes the
                                     wrong offset <code>0x80F0000</code> and may leave the MCU halted on failure.
                                 </td>
                             </tr>
@@ -498,7 +506,7 @@ core_root="$(find "$HOME/.arduino15/packages/arduino/hardware/zephyr" -mindepth 
                             <tr>
                                 <td>Use the script's root-container run for the sample</td>
                                 <td>
-                                    The host <code>arduino</code> user lacks router socket access. Changing socket
+                                    The host account may lack router socket access. Changing socket
                                     permissions or bypassing the router is not an approved fix.
                                 </td>
                             </tr>

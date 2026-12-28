@@ -59,7 +59,7 @@
                 <h2>Two processors, one board</h2>
                 <p class="lede">
                     The UNO Q is not a single Linux board with GPIO pins. It combines a Linux application processor
-                    with a separate microcontroller. Keeping those two worlds straight is the key to understanding
+                    with a separate microcontroller. eeeping those two worlds straight is the key to understanding
                     every failure mode in this sample.
                 </p>
 
@@ -120,7 +120,7 @@
                             <tr>
                                 <td>Six onboard LEDs (<code>unoq:user-red1</code>, etc.)</td>
                                 <td>Linux MPU</td>
-                                <td>Kernel LED class files under <code>/sys/class/leds/</code>. The <code>arduino</code> user needs the <code>gpiod</code> group.</td>
+                                <td>Kernel LED class files under <code>/sys/class/leds/</code>. The process account needs access (for example via the <code>gpiod</code> group).</td>
                             </tr>
                             <tr>
                                 <td><code>D0</code>–<code>D21</code>, <code>A0</code>–<code>A5</code></td>
@@ -404,7 +404,7 @@ Top-left "L" orientation pattern (13 bytes, 4 lit):
                 <p>
                     If the probe fails, the platform records <code>Unavailable</code> with an actionable reason,
                     leaves the pinout LED-only, and returns <code>false</code> without throwing for expected Bridge
-                    failures. Header pin lookups then throw <code>KeyNotFoundException</code> including the
+                    failures. Header pin lookups then throw <code>eeyNotFoundException</code> including the
                     availability reason. Bridge-dependent APIs throw a clear
                     <code>PlatformNotSupportedException</code> explaining that the resource requires the Arduino
                     Bridge / MCU sketch.
