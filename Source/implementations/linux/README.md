@@ -27,12 +27,13 @@ The table below shows the platforms we have done at least some work on and to wh
 | krtkl Snickerdoodle Black | Ubuntu 20.04 | X | O | O | - | O | O |
 | AMD64 Ubuntu 20.04 under WSL2  | Ubuntu 20.04 | - | - | - | - | U | - |
 | Arduino Uno Q | Debian GNU/Linux 13 (trixie) | B | B | B | B | - | B |
+| Arduino VENTUNO Q | Ubuntu 24.04.4 LTS (Noble) | B | B | B | B | - | B |
 
 X: Implemented and tested
 U: Implemented but untested
 O: Not implemented/Not Tested
-B: Available through the Arduino Bridge / MCU companion sketch (`meadow/unoq/v1`); MCU-owned, requires `arduino-router` socket access and the companion sketch
--: Not supported by hardware (or reserved on UNO Q)
+B: Available through an Arduino Bridge / MCU companion sketch (`meadow/unoq/v1` for UNO Q, `meadow/ventunoq/v1` for VENTUNO Q); MCU-owned, requires `arduino-router` socket access and the companion sketch
+-: Not supported by hardware (or reserved on UNO Q/VENTUNO Q)
 
 ### Arduino Uno Q (Linux MPU + Bridge-backed MCU companion)
 
@@ -52,9 +53,27 @@ Board detection accepts the exact `arduino,imola` compatible token, or falls bac
 
 See [Arduino Uno Q](arduino-uno-q.md) for the Bridge protocol, port semantics, companion deployment, LED permissions, trigger behavior, reserved devices, and voltage-domain caveats. The companion sketch and its deployment/RPC documentation are in [`companion/ArduinoUnoQMeadowBridge/`](companion/ArduinoUnoQMeadowBridge/README.md); the LED matrix logo sample is in [`samples/ArduinoUnoQLedMatrix/`](samples/ArduinoUnoQLedMatrix/README.md); and the Qwiic relay + LED matrix sample is in [`samples/ArduinoUnoQRelayMatrix/`](samples/ArduinoUnoQRelayMatrix/README.md). Each sample folder includes a self-contained `howto/` guide. The sample READMEs record the on-device verification results and the remaining limitation that physical matrix orientation/brightness/clear appearance (and physical relay actuation) require visual confirmation.
 
+### Arduino VENTUNO Q (Linux MPU + Bridge-backed MCU companion)
+
+The `ArduinoVentunoQ` platform is implemented and covered by mock-transport/unit tests and warnings-as-errors builds; live companion compile/flash/Bridge/RPC behavior, deployment, and physical checks remain hardware-verification items documented in [`arduino-ventuno-q.md`](arduino-ventuno-q.md) and [`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md).
+
+The platform always exposes the Linux MPU-owned onboard resources:
+
+- Twelve Linux RGB LED channels through `/sys/class/leds/pca963x:*` (`Pins.Led1Red` through `Pins.Led4Blue`; classes `pca963x:red`, `green`, `blue` with `_1`..`_3` groups, `max_brightness=255`). Boolean `true` writes `255`, `false` writes `0`, and `State = false` throws `InvalidOperationException` while an active kernel trigger other than `none` is selected.
+- Wi-Fi and Ethernet capability flags (`hasWifi: true`, `hasEthernet: true`), storage `true`, analog `false`, and `MeadowPlatform.EmbeddedLinux`; `Device.Information.Model` is `Arduino Ventuno Q`.
+
+MCU-owned resources (`D0`–`D21`, `A0`–`A5`, digital GPIO, 12-bit ADC, fixed-500 Hz PWM on the verified overlay set `D3`/`D5`/`D6`/`D9`/`D11`, header SPI bus 0, I2C buses 0–2 including Qwiic on bus 1, and the 8×13 LED matrix) are exposed **only** through the Arduino Bridge / MCU companion sketch (`meadow/ventunoq/v1`) over `/var/run/arduino-router.sock`. `Initialize` / `TryInitializeBridge` verifies the companion's `meadow/ventunoq/v1/info` method before exposing header pins. When available, `Pins.AllPins` contains 40 pins (12 LED pins plus `D0`–`D21` and `A0`–`A5` aliasing `D14`–`D19`). All Bridge operations are synchronous MessagePack-RPC round trips with explicit `BridgeException` propagation; there is no silent fallback to Linux gpiod, spidev, or internal I2C buses.
+
+`ArduinoVentunoQ.BridgeStatus` reports Bridge availability (`State`, initialized/available flags, socket path, protocol version, unavailable reason) and `BridgeCompanion` exposes the companion wrapper. If the router socket or companion sketch is unavailable, the pinout remains LED-only, `GetPin("D13")` throws `KeyNotFoundException` with the Bridge reason, and Bridge-dependent APIs throw a clear `PlatformNotSupportedException`. When Bridge support is available, unsupported operations on Bridge pins (interrupts, bi-directional ports, counters, signal analyzers) remain rejected. Board detection accepts the exact `arduino,monza` compatible token, rejects `arduino,imola`, and only falls back to a model containing `Arduino Ventuno Q`, `Ventuno Q`, or `Monaco Monza` when compatible is absent or empty.
+
+`/dev/ttySTM0` (symlink to `/dev/ttyACM0`) is reserved for `arduino-router` and is filtered from serial discovery and rejected on direct open. Linux-internal `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` (`root:root 0600`) and the absence of host `/dev/spidev*` are not exposed as Arduino headers or Qwiic. The host and stock App Lab Python image lack .NET; the sample deploy scripts therefore require `-ContainerImage` (an image providing the .NET 8 runtime) and run `docker run --rm --user 0:0` with the router socket mounted, optionally using `-ContainerDotnet` as the entrypoint. See the [VENTUNO Q companion README](companion/ArduinoVentunoQMeadowBridge/README.md), the [`ArduinoVentunoQLedMatrix`](samples/ArduinoVentunoQLedMatrix/README.md) and [`ArduinoVentunoQRelayMatrix`](samples/ArduinoVentunoQRelayMatrix/README.md) sample guides, and the diagnostics app in [`samples/ArduinoVentunoQDiagnostics/`](samples/ArduinoVentunoQDiagnostics/).
+
 ## Platform-Specific Instructions and Details
 
 ### [Arduino Uno Q](arduino-uno-q.md)
+
+### [Arduino VENTUNO Q](arduino-ventuno-q.md)
+
 ### [BeagleBone Black](beaglebone.md)
 ### [Raspberry Pi](raspberrypi.md)
 

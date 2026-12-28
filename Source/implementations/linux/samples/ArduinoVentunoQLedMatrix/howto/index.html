@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VENTUNO Q LED Matrix · How it works, deploy, and debug</title>
+    <meta name="description" content="A guided walkthrough of the Arduino VENTUNO Q LED matrix sample: architecture, deployment, debugging, and quick reference.">
+    <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="index.html">
+                <span class="brand-mark" aria-hidden="true">MQ</span>
+                <span class="brand-text">
+                    <span class="brand-title">Meadow Linux · Arduino VENTUNO Q</span>
+                    <span class="brand-subtitle">LED matrix how-to</span>
+                </span>
+            </a>
+            <nav class="main-nav" aria-label="Guide pages">
+                <a href="index.html" aria-current="page">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </header>
+
+    <section class="hero">
+        <div class="hero-inner">
+            <span class="eyebrow">Arduino VENTUNO Q · Meadow Linux</span>
+            <h1>Light up the VENTUNO Q LED matrix from a .NET app</h1>
+            <p class="lead">
+                This guide explains how the Linux MPU, Arduino Router, MCU companion sketch, and Meadow Bridge
+                work together to drive the onboard 8 × 13 LED matrix, then shows how to deploy the sample and
+                debug it when something goes wrong.
+            </p>
+            <div class="hero-actions">
+                <a class="btn btn-primary" href="how-it-works.html">Understand how it works</a>
+                <a class="btn btn-secondary" href="deploy.html">Deploy the sample</a>
+                <a class="btn btn-ghost" href="debugging.html">Debug an issue</a>
+            </div>
+            <div class="hero-tags" aria-label="Key facts">
+                <span class="hero-tag">Linux MPU + STM32 MCU</span>
+                <span class="hero-tag">MessagePack-RPC</span>
+                <span class="hero-tag">8 × 13 matrix = 104 LEDs</span>
+                <span class="hero-tag">No local GPIO fallback</span>
+            </div>
+        </div>
+    </section>
+
+    <div class="page-shell">
+        <aside class="toc" aria-label="On this page">
+            <h2>On this page</h2>
+            <ul>
+                <li><a href="#what-you-get">What you get</a></li>
+                <li><a href="#three-ideas">Three ideas to remember</a></li>
+                <li><a href="#choose-path">Choose your path</a></li>
+                <li><a href="#sample-at-a-glance">Sample at a glance</a></li>
+            </ul>
+        </aside>
+
+        <main class="content" id="main">
+            <section id="what-you-get">
+                <p class="lede">
+                    The sample displays the Wilderness Labs logo on the VENTUNO Q onboard LED matrix. The matrix is
+                    owned by the STM32H5F5 MCU, so the Linux .NET application never touches it directly. Instead,
+                    the app calls a small versioned RPC protocol through the Arduino Router; a companion sketch
+                    on the MCU performs the actual matrix operations.
+                </p>
+
+                <div class="led-wrap">
+                    <div class="led-grid led-panel" data-frame="40 00 0c 98 33 fb a6 bb 32 e6 c7 27 20" aria-label="Packed 13-byte logo frame rendered as 104 LED cells"></div>
+                    <div class="led-caption">
+                        <strong>Logo frame preview</strong><br>
+                        13 bytes, 45 lit pixels. Row 0 is at the top and column 0 is at the left in the logical
+                        framebuffer. The physical panel orientation depends on how the board is mounted.
+                        <noscript><br>JavaScript is disabled, so the pixel preview is not rendered; 45 of 104 LEDs are lit.</noscript>
+                    </div>
+                </div>
+            </section>
+
+            <section id="three-ideas">
+                <h2>Three ideas to remember</h2>
+                <div class="card-grid three">
+                    <article class="card">
+                        <div class="card-icon">01</div>
+                        <h3>Two processors, two jobs</h3>
+                        <p>
+                            The Qualcomm Dragonwing IQ8 MPU runs Ubuntu Linux, with the Meadow .NET app running in
+                            the supplied runtime container. The STM32H5F5 MCU runs Arduino Core/Zephyr and owns the
+                            Arduino headers, buses, ADC, PWM, and LED matrix. Each side only controls what it owns.
+                        </p>
+                    </article>
+                    <article class="card">
+                        <div class="card-icon">02</div>
+                        <h3>The Router is the bridge</h3>
+                        <p>
+                            The Linux app connects to <code>/var/run/arduino-router.sock</code> and sends
+                            MessagePack-RPC requests. <code>arduino-router</code> relays them to the companion
+                            sketch on the MCU. The app never opens <code>/dev/ttySTM0</code> directly.
+                        </p>
+                    </article>
+                    <article class="card orange">
+                        <div class="card-icon">03</div>
+                        <h3>No silent fallback</h3>
+                        <p>
+                            If the router, socket, or companion sketch is unavailable, Bridge calls fail with clear
+                            exceptions. The platform does not fall back to Linux GPIO, <code>/dev/spidev</code>, or
+                            internal I2C buses, so a broken deployment cannot quietly “work” in the wrong way.
+                        </p>
+                    </article>
+                </div>
+            </section>
+
+            <section id="choose-path">
+                <h2>Choose your path</h2>
+                <div class="card-grid">
+                    <a class="card-link" href="how-it-works.html">
+                        <article class="card">
+                            <div class="card-icon">A</div>
+                            <h3>How it works</h3>
+                            <p>
+                                Follow a frame from the .NET sample through the router socket and companion sketch
+                                to the matrix. Learn the ownership split, RPC envelope, validation rules, and frame
+                                packing.
+                            </p>
+                        </article>
+                    </a>
+                    <a class="card-link" href="deploy.html">
+                        <article class="card">
+                            <div class="card-icon">B</div>
+                            <h3>Deploy the sample</h3>
+                            <p>
+                                Publish the app, stage the full output, compile and flash the companion sketch
+                                with the official OpenOCD flow, and run the sample in the Arduino app container.
+                            </p>
+                        </article>
+                    </a>
+                    <a class="card-link" href="debugging.html">
+                        <article class="card">
+                            <div class="card-icon">C</div>
+                            <h3>Debug an issue</h3>
+                            <p>
+                                Work through a symptom-first guide for missing assemblies, socket permissions,
+                                missing companion methods, flash failures, timeouts, and matrix errors.
+                            </p>
+                        </article>
+                    </a>
+                    <a class="card-link" href="reference.html">
+                        <article class="card">
+                            <div class="card-icon">D</div>
+                            <h3>Quick reference</h3>
+                            <p>
+                                Keep the RPC methods, error codes, paths, pin capabilities, frame bytes, and
+                                environment variables handy in one printable page.
+                            </p>
+                        </article>
+                    </a>
+                </div>
+            </section>
+
+            <section id="sample-at-a-glance">
+                <h2>The sample at a glance</h2>
+                <ol class="steps">
+                    <li>
+                        <strong>Load and validate the frame</strong>
+                        The sample reads <code>Assets/wilderness-logo-13x8.packed.txt</code>, requires exactly 13
+                        bytes, and verifies that it contains 45 lit pixels.
+                    </li>
+                    <li>
+                        <strong>Probe the Bridge</strong>
+                        At startup, the Meadow platform checks <code>meadow/ventunoq/v1/info</code> through the router
+                        socket. The sample logs the Bridge state, protocol version, socket path, and companion
+                        availability.
+                    </li>
+                    <li>
+                        <strong>Begin, send, hold, clear, end</strong>
+                        The app calls <code>matrix/begin</code>, sends <code>matrix/frame</code> with the 13-byte
+                        frame, holds it for the configured duration, then calls <code>matrix/clear</code> and
+                        <code>matrix/end</code> in a <code>finally</code> cleanup path.
+                    </li>
+                </ol>
+
+                <div class="callout success">
+                    <span class="callout-title">Looking for the first command?</span>
+                    <p>
+                        From the repository root on a Windows development machine, run
+                        <code>.\Source\implementations\linux\samples\ArduinoVentunoQLedMatrix\deploy-ventunoq-led-matrix.ps1</code>
+                        with the required <code>-Device</code>, <code>-RemoteRoot</code>, and <code>-ContainerImage</code>
+                        parameters (the image must provide a .NET 8 runtime; the container entrypoint defaults to
+                        <code>-ContainerDotnet dotnet</code>), plus the sketch deployment parameters unless
+                        <code>-SkipSketchDeploy</code> is set. See <a href="deploy.html">Deploy</a> for all parameters
+                        and expected progress messages.
+                    </p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span>Arduino VENTUNO Q LED matrix sample · static how-to guide</span>
+            <nav class="footer-links" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </footer>
+
+    <script src="assets/site.js"></script>
+</body>
+</html>

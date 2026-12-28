@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Debug · VENTUNO Q LED Matrix</title>
+    <meta name="description" content="Symptom-first debugging guide for the Arduino VENTUNO Q LED matrix sample, Arduino Router, companion sketch, and deployment.">
+    <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="index.html">
+                <span class="brand-mark" aria-hidden="true">MQ</span>
+                <span class="brand-text">
+                    <span class="brand-title">Meadow Linux · Arduino VENTUNO Q</span>
+                    <span class="brand-subtitle">LED matrix how-to</span>
+                </span>
+            </a>
+            <nav class="main-nav" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html" aria-current="page">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </header>
+
+    <section class="hero small">
+        <div class="hero-inner">
+            <span class="eyebrow">Triage · diagnose · fix</span>
+            <h1>Debug the Bridge path one layer at a time</h1>
+            <p class="lead">
+                Most failures are not “the matrix is broken.” They happen at a boundary: SSH, the deploy
+                folder, the router socket, the companion sketch, or a single RPC. Find the failing layer first,
+                then apply the smallest fix.
+            </p>
+        </div>
+    </section>
+
+    <div class="page-shell">
+        <aside class="toc" aria-label="On this page">
+            <h2>On this page</h2>
+            <ul>
+                <li><a href="#triage-order">Triage order</a></li>
+                <li><a href="#symptom-table">Symptom table</a></li>
+                <li><a href="#check-host">Check host and deploy output</a></li>
+                <li><a href="#check-device">Check router and board access</a></li>
+                <li><a href="#check-sketch">Check the companion sketch</a></li>
+                <li><a href="#check-matrix">Matrix-specific debugging</a></li>
+                <li><a href="#exception-map">Exception and error code map</a></li>
+                <li><a href="#flash-issues">Compile and flash issues</a></li>
+                <li><a href="#collect-evidence">Collect evidence before asking for help</a></li>
+            </ul>
+        </aside>
+
+        <main class="content" id="main">
+            <section id="triage-order">
+                <h2>Triage order</h2>
+                <p class="lede">
+                    Work from the outside in. Confirm the host can reach the board, confirm the board services
+                    are running, then confirm the companion sketch is registered. Only then dig into frame and
+                    RPC details.
+                </p>
+
+                <div class="stack-diagram">
+                    <div class="stack-layer mpu">
+                        <div class="layer-label">1 · Host and deploy artifacts</div>
+                        <p style="margin:0">
+                            Did <code>dotnet publish</code> succeed? Did the whole publish folder, including
+                            <code>.deps.json</code>, reach the board? Can SSH and <code>scp</code> connect?
+                        </p>
+                    </div>
+                    <div class="stack-layer router">
+                        <div class="layer-label">2 · Router socket</div>
+                        <p style="margin:0">
+                            Is <code>arduino-router</code> active? Does
+                            <code>/var/run/arduino-router.sock</code> exist with the expected ownership and mode?
+                            Can the process that runs the sample open it?
+                        </p>
+                    </div>
+                    <div class="stack-layer mcu">
+                        <div class="layer-label">3 · Companion sketch</div>
+                        <p style="margin:0">
+                            Was <code>ArduinoVentunoQMeadowBridge</code> compiled, flashed, and started after the
+                            router? Did <code>setup()</code> finish registering the
+                            <code>meadow/ventunoq/v1</code> methods?
+                        </p>
+                    </div>
+                    <div class="stack-layer mpu">
+                        <div class="layer-label">4 · Sample and frame</div>
+                        <p style="margin:0">
+                            Is the Bridge status <code>Available</code>? Is the frame exactly 13 bytes? Was
+                            <code>matrix/begin</code> called before <code>matrix/frame</code>? Does the log show
+                            the cleanup calls?
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="symptom-table">
+                <h2>Symptom table</h2>
+                <p>
+                    Start with the message you actually see. The right-hand column points to the layer and the
+                    first thing to verify.
+                </p>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Symptom</th>
+                                <th>Likely layer</th>
+                                <th>First check or fix</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>SSH identity file not found</code></td>
+                                <td>Host argument</td>
+                                <td>Pass <code>-IdentityFile</code> with an existing key path, or omit it to use your SSH agent/config.</td>
+                            </tr>
+                            <tr>
+                                <td>SSH refuses or times out</td>
+                                <td>Network / host</td>
+                                <td>Confirm <code>-Device</code>, network reachability, and that the board's SSH service is up. Try a plain <code>ssh</code> login.</td>
+                            </tr>
+                            <tr>
+                                <td><code>dotnet publish failed</code></td>
+                                <td>Host build</td>
+                                <td>Read the compiler error above the failure. Run the same <code>dotnet build</code> directly; do not skip warnings or edit package references to hide it.</td>
+                            </tr>
+                            <tr>
+                                <td><code>Could not load file or assembly 'System.Text.Json, Version=9.0.0.0'</code></td>
+                                <td>Deploy artifacts</td>
+                                <td><code>ArduinoVentunoQLedMatrix.deps.json</code> is missing or stale. Stage the complete publish folder again; do not copy only <code>System.Text.Json.dll</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>Bridge state: Unavailable</code> with a socket or permission reason</td>
+                                <td>Router socket</td>
+                                <td>Check <code>arduino-router</code> is active and the socket exists. Run the sample with the deploy script's root container; do not <code>chmod 666</code> the socket.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeRpcException</code>, code <code>2</code>, <code>IsMethodNotAvailable == true</code></td>
+                                <td>Companion sketch</td>
+                                <td>The sketch is missing, stopped, crashed, or did not register the method. Recompile/reflash it and confirm <code>setup()</code> completes.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeTimeoutException</code></td>
+                                <td>Router or MCU</td>
+                                <td>Router is running but no response arrived in time. Check sketch state and router service health; reflash if the MCU is stuck.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeProtocolException</code></td>
+                                <td>Protocol / response</td>
+                                <td>Unexpected or malformed response. Make sure the deployed sketch matches this repository and speaks <code>meadow/ventunoq/v1</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/frame</code> returns code <code>1002</code></td>
+                                <td>Sketch validation</td>
+                                <td>Frame length is not exactly 13 bytes. The .NET wrapper should reject this locally with <code>ArgumentException</code> before sending.</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/frame</code> or <code>matrix/clear</code> returns code <code>1006</code></td>
+                                <td>Sketch validation</td>
+                                <td><code>matrix/begin</code> has not succeeded. The wrapper also tracks begun state locally and throws <code>InvalidOperationException</code> before sending.</td>
+                            </tr>
+                            <tr>
+                                <td><code>Bridge setup did not complete</code> / code <code>1009</code></td>
+                                <td>Companion setup</td>
+                                <td><code>Bridge.begin()</code> or a <code>Bridge.provide(...)</code> registration failed; the sketch halts/inactive. Fix the sketch or deployment and reflash.</td>
+                            </tr>
+                            <tr>
+                                <td>Compile error mentioning <code>RpcResponseWrapper</code></td>
+                                <td>Library version</td>
+                                <td>Arduino_RPClite 0.3.1 is too old. Use the <code>--profile default</code> build with <code>sketch.yaml</code>, which pins RPClite 0.4.0.</td>
+                            </tr>
+                            <tr>
+                                <td>OpenOCD cannot access <code>&lt;gpio-chip-path&gt;</code></td>
+                                <td>Flash permissions</td>
+                                <td>Run flashing with an account that can read/write <code>&lt;gpio-chip-path&gt;</code> (for example a member of the <code>gpiod</code> group). Do not use the wrong flash script or offset.</td>
+                            </tr>
+                            <tr>
+                                <td>App exits 0 but the matrix looks dark or rotated</td>
+                                <td>Visual / mounting</td>
+                                <td>Run the corner pattern with a longer hold and observe the panel. The sample does not rotate/flip frames; physical orientation depends on mounting.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="check-host">
+                <h2>Check host and deploy output</h2>
+                <p>
+                    If the script stops before touching the board, the problem is local. Confirm the project
+                    builds, any supplied identity file exists, and the publish output is complete.
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>PowerShell · host checks</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code># Confirm the key exists when using -IdentityFile
+Test-Path "&lt;identity-file&gt;"
+
+# Build the sample directly and read the first real error
+dotnet build Source/implementations/linux/samples/ArduinoVentunoQLedMatrix/ArduinoVentunoQLedMatrix.csproj
+
+# Confirm the board is reachable over SSH (add -i "&lt;identity-file&gt;" -o IdentitiesOnly=yes when using -IdentityFile)
+ssh -o BatchMode=yes &lt;board-user&gt;@&lt;device&gt; "uname -a; id"</code></pre>
+                </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">The .deps.json trap</span>
+                    <p>
+                        Copying <code>System.Text.Json.dll</code> by itself is not enough. The .NET host needs
+                        the matching <code>ArduinoVentunoQLedMatrix.deps.json</code> beside the app to resolve that
+                        assembly from the app directory. If you see a <code>FileNotFoundException</code> for
+                        <code>System.Text.Json</code>, redeploy the complete publish folder.
+                    </p>
+                </div>
+            </section>
+
+            <section id="check-device">
+                <h2>Check router and board access</h2>
+                <p>
+                    Log in to the VENTUNO Q and verify the platform pieces. The important question is not only
+                    “is the service running?” but “is the socket present with the expected permissions?”
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>VENTUNO Q · device checks</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code># Is the router service active?
+systemctl is-active arduino-router
+systemctl status --no-pager arduino-router
+
+# Does the router socket exist, and who owns it?
+ls -l /var/run/arduino-router.sock
+
+# What groups does the board user have?
+id
+
+# Sanity-check board identity used by the platform
+tr -d '\0' &lt; /proc/device-tree/model; echo
+tr '\0' ' ' &lt; /proc/device-tree/compatible; echo
+
+# Is Docker available for the app container?
+docker info --format '{{.ServerVersion}}'</code></pre>
+                </div>
+
+                <div class="callout">
+                    <span class="callout-title">Host user vs. container access</span>
+                    <p>
+                        The socket is typically <code>root:arduino-router</code> mode <code>0660</code>.
+                        If the host account is not in the <code>arduino-router</code> group, the deploy script
+                        runs the sample in a root container with the socket bind-mounted. If you run the app
+                        directly and it cannot open the socket, use the script rather than weakening socket
+                        permissions.
+                    </p>
+                </div>
+            </section>
+
+            <section id="check-sketch">
+                <h2>Check the companion sketch</h2>
+                <p>
+                    The companion sketch owns the MCU side. It must be compiled with the pinned profile, flashed
+                    to the STM32, and running after the router starts. A missing method almost always means the
+                    sketch is not running the expected build.
+                </p>
+
+                <ol class="steps">
+                    <li>
+                        <strong>Confirm the router is running first</strong>
+                        The sketch and <code>arduino-router</code> coordinate over the MCU link. The router must
+                        be active before the sketch registers methods.
+                    </li>
+                    <li>
+                        <strong>Recompile the sketch on the board</strong>
+                        Use <code>arduino-cli compile --profile default</code>. If compilation fails on
+                        <code>RpcResponseWrapper</code>, the profile is not resolving RPClite 0.4.0 or newer.
+                    </li>
+                    <li>
+                        <strong>Flash with the official OpenOCD flow</strong>
+                        The deploy script finds the installed Zephyr core, its loader ELF, and
+                        <code>flash_sketch.cfg</code>. That config places the sketch at <code>0x8100000</code>
+                        and resets/resumes the MCU.
+                    </li>
+                    <li>
+                        <strong>Wait, then rerun the app</strong>
+                        The script waits <code>-PostFlashDelaySeconds</code> (default 6) after flashing. If the
+                        sketch needs longer, pass a larger value up to 120, then run with
+                        <code>-SkipSketchDeploy</code> once the sketch is live.
+                    </li>
+                </ol>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>VENTUNO Q · compile and inspect the sketch artifact</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>arduino-cli compile --profile default \
+  --build-path &lt;remote-root&gt;/sketch-build \
+  &lt;remote-root&gt;/ArduinoVentunoQMeadowBridge
+
+test -s &lt;remote-root&gt;/sketch-build/ArduinoVentunoQMeadowBridge.ino.elf-zsk.bin \
+  &amp;&amp; echo "sketch binary present"
+
+# Check that the flash user can reach the MCU debug pins
+test -r &lt;gpio-chip-path&gt; &amp;&amp; test -w &lt;gpio-chip-path&gt; \
+  &amp;&amp; echo "debug GPIO readable/writable"</code></pre>
+                </div>
+
+                <div class="callout danger">
+                    <span class="callout-title">Do not use arduino-flash.sh</span>
+                    <p>
+                        <code>arduino-flash.sh</code> relies on <code>boards.txt</code> upload settings, and the
+                        installed <code>boards.txt</code> has duplicate <code>ventunoq.upload.address</code> entries
+                        (<code>0x80F0000</code> and <code>0x08100000</code>), so the effective <code>remoteocd</code>
+                        upload address needs verification. Invoke the official <code>flash_sketch.cfg</code> flow at
+                        <code>0x8100000</code> directly and make sure the MCU is reset/resumed afterward.
+                    </p>
+                </div>
+            </section>
+
+            <section id="check-matrix">
+                <h2>Matrix-specific debugging</h2>
+                <p>
+                    The matrix path has only four operations: <code>begin</code>, <code>frame</code>,
+                    <code>clear</code>, and <code>end</code>. Read the remote log in order and compare it with
+                    this sequence.
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>Expected successful sequence</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>Bridge state: Available
+Loaded logo frame from Assets/wilderness-logo-13x8.packed.txt: 13 bytes, 45 lit pixels: 40 00 0C 98 33 FB A6 BB 32 E6 C7 27 20
+Calling meadow/ventunoq/v1/matrix/begin...
+Calling meadow/ventunoq/v1/matrix/frame with 13 bytes...
+LED matrix frame displayed successfully: Wilderness Labs logo.
+Hold complete.
+Calling meadow/ventunoq/v1/matrix/clear...
+LED matrix cleared.
+Calling meadow/ventunoq/v1/matrix/end...
+LED matrix ended.</code></pre>
+                </div>
+
+                <h3>If the app exits before any matrix call</h3>
+                <p>
+                    The Bridge probe failed or the logo asset failed validation. Read
+                    <code>Bridge unavailable reason</code> and the error line:
+                </p>
+                <ul>
+                    <li><code>Bridge companion: null</code> or protocol not registered → companion sketch not running/registered.</li>
+                    <li>Socket/socket permission text → router inactive, socket missing, or no container access.</li>
+                    <li><code>Failed to load or validate ...</code> → the asset is missing next to the deployed DLL or is not 13 bytes / 45 lit pixels. Stage the whole publish folder.</li>
+                </ul>
+
+                <h3>If the app logs a matrix error</h3>
+                <p>
+                    Check whether the exception is local or came back from the sketch. A local
+                    <code>ArgumentException</code> means the frame passed to the wrapper was not 13 bytes. A
+                    local <code>InvalidOperationException</code> means <code>matrix/frame</code> or
+                    <code>matrix/clear</code> was called before <code>matrix/begin</code> succeeded on that
+                    wrapper instance. A <code>BridgeRpcException</code> with <code>Code = 1006</code> means the
+                    sketch did not consider the matrix begun; call <code>begin</code> again. A
+                    <code>BridgeRpcException</code> with <code>IsMethodNotAvailable = true</code> is the router's
+                    code <code>2</code>, not a matrix state error.
+                </p>
+
+                <div class="callout warn">
+                    <span class="callout-title">Checking orientation without guessing</span>
+                    <p>
+                        Run the corner pattern and hold it long enough to observe:
+                        run <code>deploy-ventunoq-led-matrix.ps1</code> with the required target parameters plus
+                        <code>-SkipSketchDeploy -Pattern corner -HoldSeconds 10</code>.
+                        The logical top-left “L” has four lit pixels at <code>(0,0)</code>,
+                        <code>(0,1)</code>, <code>(0,2)</code>, and <code>(1,0)</code>, packed as
+                        <code>07 20 00 00 00 00 00 00 00 00 00 00 00</code>. If the L appears rotated or
+                        mirrored on the physical panel, fix the mounting/orientation expectation or the frame
+                        asset; the sample does not silently transform frames.
+                    </p>
+                </div>
+            </section>
+
+            <section id="exception-map">
+                <h2>Exception and error code map</h2>
+                <p>
+                    The .NET side categorizes failures so one catch block does not hide the layer that failed.
+                </p>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Type / code</th>
+                                <th>Layer</th>
+                                <th>Meaning and next action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>ArgumentException</code></td>
+                                <td>.NET wrapper</td>
+                                <td>Matrix frame is not exactly 13 bytes. Fix the caller/asset; no RPC was sent.</td>
+                            </tr>
+                            <tr>
+                                <td><code>InvalidOperationException</code></td>
+                                <td>.NET wrapper</td>
+                                <td>Frame/clear before a successful begin on this wrapper instance. Call <code>MatrixBeginAsync()</code> first.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeTransportException</code></td>
+                                <td>Transport</td>
+                                <td>Socket missing, unreachable, not permitted, or disconnected. Check router service, socket, and container permissions.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeTimeoutException</code></td>
+                                <td>Transport / MCU</td>
+                                <td>No response within the call timeout. Check router/sketch health and retry after recovery.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeProtocolException</code></td>
+                                <td>Protocol</td>
+                                <td>Malformed or unexpected response, or failed result validation. Verify protocol version and sketch version.</td>
+                            </tr>
+                            <tr>
+                                <td><code>BridgeRpcException</code> code <code>2</code></td>
+                                <td>Router</td>
+                                <td>Method not available: sketch missing/stopped or method not registered. <code>IsMethodNotAvailable == true</code>.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1001</code></td>
+                                <td>Companion sketch</td>
+                                <td>Invalid pin for the operation (digital <code>0..21</code>, analog <code>14..19</code>).</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1002</code></td>
+                                <td>Companion sketch</td>
+                                <td>Invalid parameter: bad mode/duty/bus/address/length, payload over 64 bytes, or matrix frame not 13 bytes.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1003</code></td>
+                                <td>Companion sketch</td>
+                                <td>Pin is not PWM-capable on VENTUNO Q.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1004</code></td>
+                                <td>Companion sketch</td>
+                                <td>SPI bus 0 was not configured before transfer.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1005</code></td>
+                                <td>Companion sketch</td>
+                                <td>I2C bus not configured, write failed, or read count mismatch.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1006</code></td>
+                                <td>Companion sketch</td>
+                                <td>Matrix frame/clear before begin. The wrapper clears its local begun flag on receipt.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1007</code></td>
+                                <td>Companion sketch</td>
+                                <td>Unsupported SPI/I2C bus.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1008</code></td>
+                                <td>Companion sketch</td>
+                                <td>MCU analog read returned an error.</td>
+                            </tr>
+                            <tr>
+                                <td>Sketch <code>1009</code></td>
+                                <td>Companion sketch</td>
+                                <td>Bridge setup did not complete; handlers are inactive. Fix setup/registration and reflash.</td>
+                            </tr>
+                            <tr>
+                                <td>RPCLite <code>0xFB</code>–<code>0xFF</code></td>
+                                <td>Companion RPC layer</td>
+                                <td>Timeout, parsing error, malformed call (arity/type), method not found, or generic error.</td>
+                            </tr>
+                            <tr>
+                                <td><code>KeyNotFoundException</code></td>
+                                <td>Platform pin lookup</td>
+                                <td>Header pin requested while Bridge is unavailable. The message includes the availability reason; do not fall back to Linux GPIO.</td>
+                            </tr>
+                            <tr>
+                                <td><code>PlatformNotSupportedException</code></td>
+                                <td>Platform guard</td>
+                                <td>Requested API is not supported through the Bridge (for example interrupts or a non-PWM pin), or Bridge resources are unavailable. See the message.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="flash-issues">
+                <h2>Compile and flash issues</h2>
+                <p>
+                    The flash flow is the most likely place for a long pause or a permission error because it
+                    crosses from Linux into the MCU debug pins.
+                </p>
+
+                <div class="card-grid">
+                    <article class="card orange">
+                        <div class="card-icon">1</div>
+                        <h3>Compile takes minutes</h3>
+                        <p>
+                            <code>arduino-cli compile --profile default</code> runs on the VENTUNO Q and can take a few
+                            minutes. The script prints a step banner before it starts and a completion line after
+                            the compiler output. Do not assume it has frozen.
+                        </p>
+                    </article>
+                    <article class="card">
+                        <div class="card-icon">2</div>
+                        <h3>OpenOCD stops early</h3>
+                        <p>
+                            Check that the loader ELF, sketch binary, and <code>flash_sketch.cfg</code> all exist
+                            and are non-empty, and that the run can read/write <code>&lt;gpio-chip-path&gt;</code>. The
+                            script uses the installed Zephyr core automatically.
+                        </p>
+                    </article>
+                    <article class="card">
+                        <div class="card-icon">3</div>
+                        <h3>Sketch is not ready after flash</h3>
+                        <p>
+                            Increase <code>-PostFlashDelaySeconds</code> (up to 120), confirm
+                            <code>arduino-router</code> remained active, and rerun with
+                            <code>-SkipSketchDeploy</code>. If the MCU was left halted by a failed flash, redo the
+                            official flash flow so it resets/resumes the MCU.
+                        </p>
+                    </article>
+                    <article class="card orange">
+                        <div class="card-icon">4</div>
+                        <h3>Profile is ignored</h3>
+                        <p>
+                            If you compile with only <code>--fqbn arduino:zephyr:ventunoq</code>, the profile's
+                            pinned libraries are not used. Prefer <code>--profile default</code> so the sketch's
+                            <code>sketch.yaml</code> controls RPClite and RouterBridge versions.
+                        </p>
+                    </article>
+                </div>
+            </section>
+
+            <section id="collect-evidence">
+                <h2>Collect evidence before asking for help</h2>
+                <p>
+                    A good bug report includes the layer, the exact command, and the first relevant error. Save
+                    these four things:
+                </p>
+                <ol class="steps">
+                    <li>
+                        <strong>The command you ran</strong>
+                        Include the full deploy-script invocation and any non-default parameters.
+                    </li>
+                    <li>
+                        <strong>The full remote run log</strong>
+                        <code>&lt;remote-root&gt;/led-matrix-run.log</code> contains the Bridge status,
+                        frame bytes, RPC progress, and cleanup result.
+                    </li>
+                    <li>
+                        <strong>Router and permission facts</strong>
+                        Output of <code>systemctl is-active arduino-router</code>,
+                        <code>ls -l /var/run/arduino-router.sock</code>, and <code>id</code> on the board.
+                    </li>
+                    <li>
+                        <strong>Compile/flash output</strong>
+                        The <code>arduino-cli compile</code> tail and OpenOCD output. Avoid pasting secrets or
+                        irrelevant full logs.
+                    </li>
+                </ol>
+
+                <div class="callout success">
+                    <span class="callout-title">Quick isolation trick</span>
+                    <p>
+                        If a full deploy fails, rerun with the required target parameters plus
+                        <code>-SkipSketchDeploy -HoldSeconds 1</code>. If
+                        that succeeds, the problem is in sketch compilation/flashing or the post-flash state. If
+                        it fails the same way, the problem is in the app publish/staging, router socket, or
+                        companion registration.
+                    </p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span>Arduino VENTUNO Q LED matrix sample · static how-to guide</span>
+            <nav class="footer-links" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </footer>
+
+    <script src="assets/site.js"></script>
+</body>
+</html>

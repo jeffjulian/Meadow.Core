@@ -120,3 +120,20 @@ public class ArduinoUnoQDeviceInfo : LinuxDeviceInfo
     /// <inheritdoc/>
     public override MeadowPlatform Platform => MeadowPlatform.EmbeddedLinux;
 }
+
+/// <summary>
+/// Represents device information for an Arduino VENTUNO Q Linux MPU.
+/// </summary>
+public class ArduinoVentunoQDeviceInfo : LinuxDeviceInfo
+{
+    internal ArduinoVentunoQDeviceInfo(bool loadHostInfo = true)
+        : base(loadHostInfo)
+    {
+    }
+
+    /// <inheritdoc/>
+    public override string Model => ArduinoVentunoQBoard.Model;
+
+    /// <inheritdoc/>
+    public override MeadowPlatform Platform => MeadowPlatform.EmbeddedLinux;
+}

@@ -1,0 +1,17 @@
+# Arduino CLI sketch project file for the VENTUNO Q Meadow Bridge companion sketch.
+#
+# `Arduino_LED_Matrix` (0.1.3) is bundled with the `arduino:zephyr` core and is
+# therefore intentionally not listed as a user library.
+profiles:
+  default:
+    fqbn: arduino:zephyr:ventunoq
+    platforms:
+      - platform: arduino:zephyr (1.1.0)
+    libraries:
+      - Arduino_RouterBridge (0.4.4)
+      - Arduino_RPClite (0.4.0)
+      - MsgPack (0.4.2)
+      - DebugLog (0.8.4)
+      - ArxContainer (0.7.0)
+      - ArxTypeTraits (0.3.2)
+default_profile: default

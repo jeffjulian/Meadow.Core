@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>How it works · VENTUNO Q LED Matrix</title>
+    <meta name="description" content="How the Arduino VENTUNO Q Linux MPU, Arduino Router, companion MCU sketch, and Meadow Bridge work together to drive the LED matrix.">
+    <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="index.html">
+                <span class="brand-mark" aria-hidden="true">MQ</span>
+                <span class="brand-text">
+                    <span class="brand-title">Meadow Linux · Arduino VENTUNO Q</span>
+                    <span class="brand-subtitle">LED matrix how-to</span>
+                </span>
+            </a>
+            <nav class="main-nav" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html" aria-current="page">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </header>
+
+    <section class="hero small">
+        <div class="hero-inner">
+            <span class="eyebrow">Architecture &amp; data flow</span>
+            <h1>How the VENTUNO Q Bridge drives the matrix</h1>
+            <p class="lead">
+                A Linux-first design: the .NET app talks to a single router socket, the router talks to the MCU,
+                and a companion sketch owns the hardware-facing matrix calls.
+            </p>
+        </div>
+    </section>
+
+    <div class="page-shell">
+        <aside class="toc" aria-label="On this page">
+            <h2>On this page</h2>
+            <ul>
+                <li><a href="#two-processors">Two processors, one board</a></li>
+                <li><a href="#ownership">Who owns what</a></li>
+                <li><a href="#data-path">The path to the LED matrix</a></li>
+                <li><a href="#protocol">RPC in one minute</a></li>
+                <li><a href="#matrix-model">Matrix data model</a></li>
+                <li><a href="#validation">Validation &amp; failure rules</a></li>
+                <li><a href="#lifecycle">Lifecycle of a run</a></li>
+            </ul>
+        </aside>
+
+        <main class="content" id="main">
+            <section id="two-processors">
+                <h2>Two processors, one board</h2>
+                <p class="lede">
+                    The VENTUNO Q is not a single Linux board with GPIO pins. It combines a Linux application processor
+                    with a separate microcontroller. Keeping those two worlds straight is the key to understanding
+                    every failure mode in this sample.
+                </p>
+
+                <div class="card-grid">
+                    <article class="card">
+                        <div class="card-icon">MPU</div>
+                        <h3>Qualcomm Dragonwing IQ8 · Ubuntu Linux</h3>
+                        <p>
+                            Runs the OS, networking, the Meadow .NET application (in the supplied runtime container),
+                            and the twelve kernel LED channels under <code>/sys/class/leds/pca963x:*</code>. It
+                            communicates with the MCU only through <code>arduino-router</code>.
+                        </p>
+                    </article>
+                    <article class="card orange">
+                        <div class="card-icon">MCU</div>
+                        <h3>STM32H5F5 · Arduino Core/Zephyr</h3>
+                        <p>
+                            Runs the companion sketch <code>ArduinoVentunoQMeadowBridge</code>. It owns the Arduino
+                            headers, ADC, PWM, SPI/I2C buses, and the onboard 8 × 13 LED matrix.
+                        </p>
+                    </article>
+                </div>
+
+                <p>
+                    The <code>ArduinoVentunoQ</code> platform validates the board at startup by reading
+                    <code>/proc/device-tree/compatible</code> and requiring the token <code>arduino,monza</code>
+                    (UNO Q's <code>arduino,imola</code> token is rejected). If the compatible value is absent or
+                    empty, it falls back to checking <code>/proc/device-tree/model</code> for
+                    <code>Arduino Ventuno Q</code>, <code>Ventuno Q</code>, or <code>Monaco Monza</code>. Other
+                    hardware is rejected early.
+                </p>
+
+                <div class="callout warn">
+                    <span class="callout-title">Electrical note</span>
+                    <p>
+                        The voltage domains of the VENTUNO Q MPU SoC GPIO, 40-pin HAT, JMISC/JSPI/JOMEGA, UNO, and
+                        Qwiic headers have not been electrically verified. Do not assume UNO Q's 1.8 V JMISC / 3.3 V
+                        Arduino header split, and do not connect 3.3 V or 5 V header signals directly to MPU SoC GPIO
+                        until the VENTUNO Q voltage domains are confirmed.
+                    </p>
+                </div>
+            </section>
+
+            <section id="ownership">
+                <h2>Who owns what</h2>
+                <p>
+                    The platform exposes only what the Linux MPU can actually control. MCU-owned resources become
+                    available only when the Bridge probe succeeds; otherwise there is no local fallback.
+                </p>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Resource</th>
+                                <th>Owner</th>
+                                <th>How the sample or platform reaches it</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Twelve Linux LED channels (<code>pca963x:red</code>, <code>pca963x:green</code>, <code>pca963x:blue</code>, and <code>_1</code>..<code>_3</code> groups)</td>
+                                <td>Linux MPU</td>
+                                <td>Kernel LED class files under <code>/sys/class/leds/</code> (<code>max_brightness=255</code>; brightness files are <code>root:gpiod 0664</code>). Setting <code>State = false</code> is guarded when a non-<code>none</code> kernel trigger is active.</td>
+                            </tr>
+                            <tr>
+                                <td><code>D0</code>–<code>D21</code>, <code>A0</code>–<code>A5</code></td>
+                                <td>STM32 MCU</td>
+                                <td>Bridge-backed logical pins exposed only when <code>BridgeStatus.IsAvailable</code> is true.</td>
+                            </tr>
+                            <tr>
+                                <td>Header SPI (bus 0 only), header I2C (<code>Wire</code>, bus 0), Qwiic (<code>Wire1</code>, bus 1), <code>Wire2</code> (bus 2)</td>
+                                <td>STM32 MCU</td>
+                                <td><code>spi/*</code> and <code>i2c/*</code> RPCs handled by the companion sketch. No Linux <code>spidev</code> or <code>i2c-dev</code> fallback.</td>
+                            </tr>
+                            <tr>
+                                <td>ADC and PWM</td>
+                                <td>STM32 MCU</td>
+                                <td><code>analog/read</code> (12-bit, raw <code>0..4095</code>) and <code>pwm/write</code> (8-bit duty, fixed 500 Hz; verified pins D3, D5, D6, D9, D11).</td>
+                            </tr>
+                            <tr>
+                                <td>8 × 13 LED matrix</td>
+                                <td>STM32 MCU</td>
+                                <td><code>matrix/begin</code>, <code>matrix/frame</code>, <code>matrix/clear</code>, <code>matrix/end</code> through the companion wrapper.</td>
+                            </tr>
+                            <tr>
+                                <td><code>/dev/ttySTM0</code></td>
+                                <td>Arduino Router</td>
+                                <td>Reserved for the router-to-MCU link. The application must never open it directly.</td>
+                            </tr>
+                            <tr>
+                                <td><code>/dev/i2c-12</code>, <code>/dev/i2c-13</code>, <code>/dev/i2c-14</code></td>
+                                <td>Internal Linux buses</td>
+                                <td><code>root:root 0600</code>, no host <code>/dev/spidev*</code>, and not exposed as Arduino headers or Qwiic. Do not assume they are the header buses.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <p class="small muted">
+                    <code>Device.Capabilities</code> describes the Linux MPU path. Analog capability stays false
+                    on the platform capabilities object even when the Bridge makes <code>A0</code>–<code>A5</code>
+                    available. Use <code>BridgeStatus</code> to tell whether the MCU companion path is ready.
+                </p>
+            </section>
+
+            <section id="data-path">
+                <h2>The path to the LED matrix</h2>
+                <p>
+                    Follow the arrows from the .NET application at the top to the physical matrix at the bottom.
+                    Every boundary is deliberate: the app never owns MCU hardware, and the MCU sketch never
+                    calls back into the Bridge from inside a handler.
+                </p>
+
+                <div class="stack-diagram" role="img" aria-label="Architecture diagram: Meadow app and ArduinoRouterClient on the Linux MPU talk over the router socket to arduino-router, which talks over /dev/ttySTM0 to the companion sketch on the STM32 MCU, which drives the LED matrix.">
+                    <div class="stack-layer mpu">
+                        <div class="layer-label">Linux MPU · Ubuntu · .NET app</div>
+                        <div class="node-row">
+                            <div class="node accent">
+                                <strong>Meadow app</strong>
+                                <small><code>ArduinoVentunoQLedMatrix</code> / <code>App&lt;ArduinoVentunoQ&gt;</code></small>
+                            </div>
+                            <div class="connector" aria-hidden="true">→</div>
+                            <div class="node">
+                                <strong>ArduinoRouterClient</strong>
+                                <small>MessagePack-RPC, request IDs, timeouts, lazy reconnect</small>
+                            </div>
+                            <div class="connector" aria-hidden="true">→</div>
+                            <div class="node">
+                                <strong>/var/run/arduino-router.sock</strong>
+                                <small>Unix domain socket</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="stack-arrow" aria-hidden="true">↓</div>
+                    <div class="stack-link">MessagePack-RPC over the router socket</div>
+
+                    <div class="stack-layer router">
+                        <div class="layer-label">Router process · Linux MPU</div>
+                        <div class="node-row">
+                            <div class="node accent">
+                                <strong>arduino-router</strong>
+                                <small>Owns <code>/dev/ttySTM0</code> and routes RPC methods to the MCU sketch</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="stack-arrow" aria-hidden="true">↓</div>
+                    <div class="stack-link">router ↔ MCU link · internal serial path owned by arduino-router</div>
+
+                    <div class="stack-layer mcu">
+                        <div class="layer-label">STM32H5F5 MCU · Arduino Core/Zephyr</div>
+                        <div class="node-row">
+                            <div class="node accent">
+                                <strong>ArduinoVentunoQMeadowBridge</strong>
+                                <small>Registers <code>meadow/ventunoq/v1</code> handlers with <code>Bridge.provide(...)</code></small>
+                            </div>
+                            <div class="connector" aria-hidden="true">→</div>
+                            <div class="node">
+                                <strong>MCU peripherals</strong>
+                                <small>Header GPIO, ADC, PWM, SPI/I2C, <code>Arduino_LED_Matrix</code></small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="callout">
+                    <span class="callout-title">Why not talk to the MCU directly?</span>
+                    <p>
+                        The router already owns the router-to-MCU link and coordinates method registration. The
+                        Meadow client targets the router socket only. Opening <code>/dev/ttySTM0</code> from the app
+                        would fight the router and break the Bridge abstraction.
+                    </p>
+                </div>
+            </section>
+
+            <section id="protocol">
+                <h2>RPC in one minute</h2>
+                <p>
+                    The Bridge protocol is MessagePack-RPC. MessagePack objects are concatenated on the socket
+                    stream without extra length framing, so the client correlates concurrent calls by message ID.
+                    The three message shapes are:
+                </p>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>MessagePack-RPC envelope</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>request:      [0, msgid, method, [args...]]
+response:     [1, msgid, error, result]
+notification: [2, method, [args...]]</code></pre>
+                </div>
+
+                <ul>
+                    <li><strong>Protocol namespace/version:</strong> <code>meadow/ventunoq/v1</code></li>
+                    <li><strong>Sketch request buffer:</strong> 256 bytes. A 13-byte matrix frame plus its envelope fits easily.</li>
+                    <li><strong>Binary payload cap:</strong> 64 bytes per SPI/I2C call. The .NET wrapper chunks larger transfers automatically.</li>
+                    <li><strong>Concurrency:</strong> the client serializes outgoing writes and fails pending calls on disconnect; it reconnects lazily on the next call after a router restart.</li>
+                    <li><strong>Application handlers:</strong> short-lived, one MCU operation per call, and they never call back into <code>Bridge</code>, <code>Monitor</code>, or <code>Serial</code> from inside a handler.</li>
+                </ul>
+
+                <h3>Probe and availability snapshot</h3>
+                <p>
+                    At startup, <code>TryInitializeBridge()</code> sends a single <code>meadow/ventunoq/v1/info</code>
+                    probe with a two-second timeout. The result is published as an immutable <code>BridgeStatus</code>
+                    snapshot: <code>State</code> (<code>NotInitialized</code>, <code>Unavailable</code>, or
+                    <code>Available</code>), <code>IsInitialized</code>, <code>IsAvailable</code>,
+                    <code>SocketPath</code>, <code>ProtocolVersion</code>, and <code>UnavailableReason</code>.
+                    When available, <code>Pins.AllPins</code> contains 40 pins: the twelve MCU-independent LED pins
+                    plus <code>D0</code>–<code>D21</code> and <code>A0</code>–<code>A5</code> (aliases of
+                    <code>D14</code>–<code>D19</code>).
+                </p>
+            </section>
+
+            <section id="matrix-model">
+                <h2>Matrix data model</h2>
+                <p>
+                    The logical matrix is <strong>8 rows × 13 columns = 104 LEDs</strong>. The
+                    <code>Arduino_LED_Matrix</code> library describes the same framebuffer as <code>13x8</code>
+                    (columns first), but the Meadow protocol consistently uses row-major 8 × 13 geometry.
+                </p>
+
+                <div class="led-wrap">
+                    <div class="led-grid led-panel" data-frame="40 00 0c 98 33 fb a6 bb 32 e6 c7 27 20" aria-label="Packed logo frame rendered as 104 LED cells"></div>
+                    <div class="led-caption">
+                        <strong>Logo frame:</strong> 13 bytes, 45 lit pixels.
+                        <br><br>
+                        <strong>Corner test frame:</strong>
+                        <div class="led-grid led-panel compact" data-frame="07 20 00 00 00 00 00 00 00 00 00 00 00" aria-label="Corner test pattern with four lit pixels in the top-left"></div>
+                    </div>
+                </div>
+
+                <p>
+                    A frame is always <strong>exactly 13 bytes</strong>. LED index <code>i</code> runs from 0 to 103:
+                </p>
+                <ul>
+                    <li><code>row = i / 13</code>, <code>column = i % 13</code></li>
+                    <li><code>byte = i / 8</code>, <code>bit = i % 8</code> (LSB-first, so bit 0 is <code>0x01</code>)</li>
+                    <li><code>led(i) = ((frame[byte] &gt;&gt; bit) &amp; 1) != 0</code></li>
+                </ul>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>Packed frames</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>Logo (13 bytes, 45 lit):
+40 00 0C 98 33 FB A6 BB 32 E6 C7 27 20
+
+Top-left "L" orientation pattern (13 bytes, 4 lit):
+07 20 00 00 00 00 00 00 00 00 00 00 00</code></pre>
+                </div>
+
+                <p>
+                    The companion sketch writes the frame by copying exactly 13 bytes into a zero-initialized
+                    <code>uint32_t words[4]</code> and calling <code>matrixWrite(words)</code>. It does not use
+                    <code>loadPixels()</code> or <code>loadFrame()</code>, because the bundled library has a known
+                    104-pixel cross-word packing bug.
+                </p>
+
+                <div class="callout warn">
+                    <span class="callout-title">Physical orientation is a hardware check</span>
+                    <p>
+                        The logical row/column mapping is fixed by the protocol, but the mounted panel may appear
+                        rotated, mirrored, or affected by scan order. The sample does not silently rotate or flip
+                        the frame. Use <code>MEADOW_MATRIX_TEST_PATTERN=corner</code> to see where the top-left
+                        “L” lands on the physical panel and adjust the asset or mounting expectations if needed.
+                    </p>
+                </div>
+            </section>
+
+            <section id="validation">
+                <h2>Validation and failure rules</h2>
+                <p>
+                    Both sides validate the matrix session so a malformed request cannot corrupt the display or
+                    skip the setup step.
+                </p>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Layer</th>
+                                <th>Rule</th>
+                                <th>Result</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>.NET wrapper</td>
+                                <td>Frame is not exactly 13 bytes</td>
+                                <td><code>ArgumentException</code> before any RPC is sent</td>
+                            </tr>
+                            <tr>
+                                <td>.NET wrapper</td>
+                                <td><code>MatrixFrameAsync</code> or <code>MatrixClearAsync</code> before <code>MatrixBeginAsync</code> succeeds</td>
+                                <td><code>InvalidOperationException</code> locally</td>
+                            </tr>
+                            <tr>
+                                <td>.NET wrapper</td>
+                                <td>Sketch returns <code>1006</code> for frame/clear</td>
+                                <td>Local begun flag is cleared; caller must call <code>begin</code> again</td>
+                            </tr>
+                            <tr>
+                                <td>Companion sketch</td>
+                                <td>Frame length is not 13 bytes</td>
+                                <td>Application error <code>1002</code> (<code>Invalid parameter</code>)</td>
+                            </tr>
+                            <tr>
+                                <td>Companion sketch</td>
+                                <td>Frame or clear before <code>matrix/begin</code></td>
+                                <td>Application error <code>1006</code> (<code>Matrix error</code>)</td>
+                            </tr>
+                            <tr>
+                                <td>Companion sketch</td>
+                                <td>Bridge setup did not complete</td>
+                                <td>Application error <code>1009</code> (<code>Bridge setup did not complete</code>)</td>
+                            </tr>
+                            <tr>
+                                <td>Arduino Router</td>
+                                <td>Method not registered, sketch missing or stopped</td>
+                                <td>Router error code <code>2</code> (<code>IsMethodNotAvailable</code> on <code>BridgeRpcException</code>)</td>
+                            </tr>
+                            <tr>
+                                <td>Transport</td>
+                                <td>Socket missing, unreachable, or not permitted</td>
+                                <td><code>BridgeTransportException</code></td>
+                            </tr>
+                            <tr>
+                                <td>Transport</td>
+                                <td>No response in time</td>
+                                <td><code>BridgeTimeoutException</code></td>
+                            </tr>
+                            <tr>
+                                <td>Transport</td>
+                                <td>Malformed or unexpected response</td>
+                                <td><code>BridgeProtocolException</code></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <p>
+                    If the probe fails, the platform records <code>Unavailable</code> with an actionable reason,
+                    leaves the pinout LED-only, and returns <code>false</code> without throwing for expected Bridge
+                    failures. Header pin lookups then throw <code>KeyNotFoundException</code> including the
+                    availability reason. Bridge-dependent APIs throw a clear
+                    <code>PlatformNotSupportedException</code> explaining that the resource requires the Arduino
+                    Bridge / MCU sketch.
+                </p>
+            </section>
+
+            <section id="lifecycle">
+                <h2>Lifecycle of a run</h2>
+                <ol class="steps">
+                    <li>
+                        <strong>Validate inputs and platform</strong>
+                        <code>App&lt;ArduinoVentunoQ&gt;</code> starts, the board identity is checked, and
+                        <code>Initialize(MeadowPlatform.EmbeddedLinux)</code> attempts the Bridge probe once.
+                    </li>
+                    <li>
+                        <strong>Report Bridge state</strong>
+                        The sample logs model, OS, platform, Bridge state, initialized/available flags, socket path,
+                        protocol version, unavailable reason, and companion availability.
+                    </li>
+                    <li>
+                        <strong>Load the logo frame</strong>
+                        <code>Assets/wilderness-logo-13x8.packed.txt</code> is parsed as hexadecimal bytes, checked
+                        for exactly 13 bytes, and checked for 45 lit pixels.
+                    </li>
+                    <li>
+                        <strong>Begin the matrix session</strong>
+                        <code>MatrixBeginAsync()</code> sends <code>meadow/ventunoq/v1/matrix/begin</code> through the
+                        router socket to the companion sketch.
+                    </li>
+                    <li>
+                        <strong>Send one 13-byte frame</strong>
+                        <code>MatrixFrameAsync(frame)</code> sends <code>matrix/frame</code>. The sketch validates
+                        length and begun state, then writes the three-and-a-bit words to the matrix.
+                    </li>
+                    <li>
+                        <strong>Hold, then clean up in finally</strong>
+                        After the configured hold duration, the sample calls <code>matrix/clear</code> and
+                        <code>matrix/end</code>. If begin succeeded, both cleanup calls are attempted even when an
+                        earlier step failed, and cleanup failures are logged individually.
+                    </li>
+                </ol>
+
+                <div class="code-block">
+                    <div class="code-head">
+                        <span>Successful run · condensed log</span>
+                        <button class="copy-btn" type="button">Copy</button>
+                    </div>
+                    <pre><code>Model: Arduino Ventuno Q
+Platform: EmbeddedLinux
+Bridge state: Available
+Bridge protocol version: meadow/ventunoq/v1
+Bridge companion: available
+Loaded logo frame from Assets/wilderness-logo-13x8.packed.txt: 13 bytes, 45 lit pixels
+Calling meadow/ventunoq/v1/matrix/begin...
+Calling meadow/ventunoq/v1/matrix/frame with 13 bytes...
+LED matrix frame displayed successfully: Wilderness Labs logo.
+Hold complete.
+Calling meadow/ventunoq/v1/matrix/clear...
+LED matrix cleared.
+Calling meadow/ventunoq/v1/matrix/end...
+LED matrix ended.
+LED_MATRIX_EXIT=0</code></pre>
+                </div>
+
+                <div class="callout success">
+                    <span class="callout-title">One-way dependency</span>
+                    <p>
+                        The .NET app depends on the router and companion sketch; the companion sketch never calls
+                        the .NET app. That keeps the MCU handlers simple and avoids the Bridge deadlock that occurs
+                        when a handler calls back into <code>Bridge</code>.
+                    </p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span>Arduino VENTUNO Q LED matrix sample · static how-to guide</span>
+            <nav class="footer-links" aria-label="Guide pages">
+                <a href="index.html">Overview</a>
+                <a href="how-it-works.html">How it works</a>
+                <a href="deploy.html">Deploy</a>
+                <a href="debugging.html">Debug</a>
+                <a href="reference.html">Reference</a>
+            </nav>
+        </div>
+    </footer>
+
+    <script src="assets/site.js"></script>
+</body>
+</html>

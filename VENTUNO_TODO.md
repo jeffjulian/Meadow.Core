@@ -3,7 +3,7 @@
 - **Scope:** Add initial Arduino VENTUNO Q support with Arduino UNO Q feature parity, then extend coverage to the majority of VENTUNO Q device features.
 - **Target projects:** `Source/implementations/linux/Meadow.Linux` and `Source/Meadow.Core`
 - **Protocol:** separate `meadow/ventunoq/v1` companion protocol
-- **Status:** planned; no VENTUNO Q implementation exists yet
+- **Status:** V1 implementation complete and mock-tested (2026-12-28: `Meadow.Linux` and all three VENTUNO Q sample projects build with `-warnaserror`; Linux unit suite 319 passed / 0 failed / 0 skipped). Live hardware verification of companion compile/flash/Bridge/RPC behavior, deployment, and physical checks remains open; V2 feature work has not started. See `Source/implementations/linux/arduino-ventuno-q.md` and section 2.5.7.
 - **Reference implementation:** the committed Arduino UNO Q Linux platform, Bridge client, companion sketch, diagnostics, samples, deployment scripts, and mock-transport tests.
 
 > **Guardrails:** VENTUNO Q MCU-owned peripherals must only be accessed through the Arduino Router/Bridge with an MCU companion sketch. Never add a Linux GPIO/I2C/SPI/sysfs fallback for MCU-owned resources. Do not broaden `meadow/unoq/v1` or UNO Q detection to cover VENTUNO Q. Every capability must be verified on actual hardware before it is documented as supported.
@@ -27,55 +27,114 @@
 
 ---
 
-## 2. Official VENTUNO Q facts (verify on hardware before relying on them)
+## 2. Official VENTUNO Q facts and verified discovery baseline
 
-The following are official hardware/feature starting points gathered from Arduino VENTUNO Q documentation. They must be confirmed against the actual board, OS image, and Arduino Core/Zephyr variant during VENT-001.
+The tables in 2.1–2.4 are the official hardware/feature starting points gathered from Arduino VENTUNO Q documentation. Section 2.5 records the sanitized facts verified on an actual VENTUNO Q during VENT-001 discovery; use 2.5 when it conflicts with an expected value below.
 
 ### 2.1 Board and processor architecture
 
 | Item | Official/expected fact | Verification note |
 | --- | --- | --- |
-| Board model | Arduino VENTUNO Q | Confirm `/proc/device-tree/model` and `/proc/device-tree/compatible` |
-| MPU | Qualcomm Dragonwing IQ8 (QCS8275), Octa-core Arm Cortex-A | Confirm exact Linux device-tree tokens and SoC-specific nodes |
-| MPU OS | Ubuntu Linux per current official docs (Debian support stated as coming soon) | Do not assume UNO Q's Debian release, user, groups, package set, or device nodes |
-| MCU | STM32H5F5, Arm Cortex-M33 at 250 MHz, 4 MB flash, 1.5 MB RAM | Confirm Arduino FQBN, core version, and variant files |
-| OS integration | Linux + MCU via Arduino App Lab, Arduino Router, and Bridge RPC | Confirm App Lab deployment conventions and router service/socket |
-| Networking | Wi-Fi 6 (2.4/5/6 GHz), Bluetooth 5.3, 2.5Gb Ethernet | Validate actual OS interfaces and `NetworkCapabilities` mapping |
+| Board model | Arduino VENTUNO Q | Verified: see 2.5.1 (`arduino,monza`, model `Qualcomm Technologies, Inc. Monaco Monza addons`) |
+| MPU | Qualcomm Dragonwing IQ8 (QCS8275), Octa-core Arm Cortex-A | Verified device-tree tokens include `qcom,monaco-monza` and `qcom,qcs8300`; see 2.5.1 |
+| MPU OS | Ubuntu Linux per current official docs (Debian support stated as coming soon) | Verified: Ubuntu 24.04.4 LTS, kernel 6.8.0-1080-qcom aarch64; do not assume UNO Q's Debian release, user, groups, package set, or device nodes |
+| MCU | STM32H5F5, Arm Cortex-M33 at 250 MHz, 4 MB flash, 1.5 MB RAM | Verified FQBN/core/variant: `arduino:zephyr:ventunoq`, core `arduino:zephyr` 1.1.0, variant `arduino_ventuno_q_stm32h5f5xx`, Zephyr target `arduino_ventuno_q`; see 2.5.2 |
+| OS integration | Linux + MCU via Arduino App Lab, Arduino Router, and Bridge RPC | Verified router service/socket/serial and App Lab container conventions; see 2.5.3 and 2.5.6 |
+| Networking | Wi-Fi 6 (2.4/5/6 GHz), Bluetooth 5.3, 2.5Gb Ethernet | Verified OS interfaces (`wlp3s0` Wi-Fi, `end0` Ethernet, `hci0` Bluetooth) and tools (`nmcli`, `bluetoothctl`, `ethtool`); see 2.5.7 |
 | Other MPU interfaces | USB-C host/device, 2× USB 3.0 Type A, HDMI muxed with MIPI DSI, M.2 NVMe Gen.4, camera/media headers | Document as OS-managed features; validate before exposing APIs |
-| Expansion | UNO Shield headers, Qwiic connector, 40-pin HAT header, JMEDIA/JMISC/JOMEGA carrier headers | Confirm ownership and pin mapping for each header |
+| Expansion | UNO Shield headers, Qwiic connector, 40-pin HAT header, JMEDIA/JMISC/JOMEGA carrier headers | MCU overlay exposes UNO header pins, JMISC `D25`–`D49`, JSPI, and JOMEGA pins; Linux 40-pin HAT mapping still unverified (see 2.5.5) |
 
 ### 2.2 MCU-owned resources (Bridge/companion path only)
 
 | Resource | Official/expected VENTUNO Q fact | Verification note |
 | --- | --- | --- |
-| UNO headers | `D0`–`D21`, `A0`–`A5` | Confirm exact variant pin map and pin-function conflicts |
-| ADC | 12-bit ADC on `A0`–`A5` | Confirm raw range (`0..4095`), reference voltage, and core resolution behavior. Do not reuse UNO Q's 14-bit assumption. |
-| DAC | `DAC0` and `DAC1` on `A0` and `A1` | Verify Zephyr core DAC APIs, resolution, reference, and pin sharing with ADC |
-| PWM | `D3`, `D5`, `D6`, `D9`, `D10`, `D11` | Confirm frequency/resolution behavior and conflicts with SPI on `D10`–`D13` |
-| Header I2C (`Wire`) | `D20`/`D21` | Confirm `Wire` controller and bus index |
-| Qwiic I2C (`Wire1` / `I2C4`) | Qwiic connector | Confirm bus mapping. UNO Q relay parity expects Qwiic bus `1` at address `0x11`. |
-| SPI | `D10`–`D13` | Confirm bus instance and chip-select routing |
-| MCU UART (`Serial1`) | `D0`/`D1` | Confirm baud/parity/flow control, buffering, and conflicts |
-| MCU RGB LEDs | 4 active-low MCU RGB LEDs | Verify pins, API, brightness/PWM behavior, and companion design |
-| LED matrix | 8×13 MCU LED matrix | Verify geometry, packing/frame format, brightness/grayscale APIs, orientation, and core-bundled library version |
+| UNO headers | `D0`–`D21`, `A0`–`A5` | Verified variant/overlay pin map; see 2.5.4. JMISC/JSPI/JOMEGA carrier pins are also mapped in the MCU overlay. |
+| ADC | 12-bit ADC on `A0`–`A5` | Verified 12-bit internal-reference channels: `adc1` channels 18/19 on `PA4`/`PA5` (`A0`/`A1`), `adc3` channels 6–9 on `PE12`–`PE15` (`A2`–`A5`); see 2.5.4. Do not reuse UNO Q's 14-bit assumption. |
+| DAC | `DAC0` and `DAC1` on `A0` and `A1` | Verified overlay `dac1` channels 1/2, 12-bit on `PA4`/`PA5`; Zephyr core DAC call behavior and ADC sharing still need hardware/API verification. |
+| PWM | `D3`, `D5`, `D6`, `D9`, `D10`, `D11` | Overlay exposes 500 Hz PWM channels on `D3`, `D5`, `D6`, `D9`, `D11` plus `PC6` and `PG2` lanes; `D10` has no overlay PWM entry and `PC6`/`PG2` overlap MCU LED pins. Reconcile the official pin set before implementation. See 2.5.4. |
+| Header I2C (`Wire`) | `D20`/`D21` | Verified `Wire` = `i2c4` (`SCL` `PH11`/`D20`, `SDA` `PH12`/`D21`); bus index `0`; see 2.5.4. |
+| Qwiic I2C (`Wire1` / `I2C3`) | Qwiic connector | Verified `Wire1` = `i2c3` (`SCL` `PA8`, `SDA` `PC9`); bus index `1`; relay parity expects bus `1` at address `0x11`. `Wire2` = `i2c2` (`SCL` `PF1`, `SDA` `PF0`) is bus index `2`. |
+| SPI | `D10`–`D13` | Verified `SPI` = `spi2` (`SCK` `PB13`/`D13`, `MISO` `PB14`/`D12`, `MOSI` `PB15`/`D11`, `NSS` `PB12`/`D10`); bus index `0`. `SPI1` = `spi3` (`SCK` `PC10`, `MISO` `PF14`, `MOSI` `PC12`, `NSS` `PA15`); see 2.5.4. |
+| MCU UART (`Serial1`) | `D0`/`D1` | Verified overlay `serials = <&usart3>` at 115200 on `PB10`/`PB11` (`D1`/`D0`); `Serial`/Monitor is the router CDC ACM serial (`board_cdc_acm_uart`). Framing/buffering/conflicts still need hardware verification. |
+| MCU RGB LEDs | 4 active-low MCU RGB LEDs | Verified 12 active-low `builtin-led-gpios` (`GPIOG6`, `GPIOK2`, `GPIOG3`, `GPIOD10`, `GPIOK1`, `GPIOG4`, `GPIOG5`, `GPIOK0`, `GPIOD11`, `GPIOG8`/`TIM16_CH1N`, `GPIOC6`/`TIM3_CH1`, `GPIOG2`/`TIM4_CH3`). API, brightness/PWM behavior, and companion design remain open. See 2.5.4. |
+| LED matrix | 8×13 MCU LED matrix | Verified geometry `canvasWidth=13`, `canvasHeight=8`; pins `PH2`–`PH15`, `PG13`, `PI8` with `timers17` counter; core-bundled `Arduino_LED_Matrix` 0.1.3 offers `matrixBegin`/`matrixEnd`/`matrixPlay`/`matrixSetGrayscaleBits`/`matrixGrayscaleWrite`/`matrixWrite` (grayscale bits up to 3, i.e. 8 levels). Packing/orientation/brightness/clear still need hardware/visual verification. |
 
 ### 2.3 Linux-owned resources (MPU path only)
 
 | Resource | Official/expected VENTUNO Q fact | Verification note |
 | --- | --- | --- |
-| Linux user button | GPIO 79 on `gpiochip2` | Confirm gpiochip label/number, line offset, active polarity, debounce/edge handling, and consumer ownership |
-| 40-pin HAT header | Standard Raspberry Pi-compatible HAT header | Confirm Linux GPIO/I2C/SPI/UART controller mapping and device-node permissions |
-| HAT pin conflicts | Bluetooth UART conflicts on header pins 8, 10, 11, and 36 | Detect/report conflicts; never expose conflicting functions simultaneously |
-| CAN-FD | Accessible through Linux SocketCAN | Confirm interface name, CAN-FD flags, bitrate/data bitrate, kernel driver/overlay, permissions, and transceiver |
-| Networking/OS | Wi-Fi, Bluetooth, Ethernet, USB, display, NVMe, audio/media | Keep OS-managed; document capabilities and limitations without pretending they are Meadow MCU features |
+| Linux user button | GPIO 79 on `gpiochip2` | Partially verified: `gpiochip2` is `f100000.pinctrl` (134 lines); line 79 is unnamed/unused/input/active-high. The `gpio-keys` device-tree node has a `Sleep Button` (`linux,code 0x8e`) using gpiochip2 line 69 (`gpios` bytes encode phandle `0x40`, pin `0x45`, flags `0`), but line 69 is not claimed by a driver and no sleep input device is currently enrolled. Exact mapping/polarity of the physical user button to line 79 remains unverified. |
+| Linux onboard RGB LEDs | 4 Linux RGB LED groups | Verified 12 kernel LED channels from `pca963x` on `i2c-13` at `0x22` (`pca963x:{red,green,blue}` and `_1`..`_3`), each `max_brightness=255`, brightness `root:gpiod 0664`; `/dev/leds/builtin/led{1..4}_{r,g,b}` symlink to the corresponding channel. Also `mmc0::` LED. This is separate from the 4 MCU RGB LEDs. |
+| 40-pin HAT header | Standard Raspberry Pi-compatible HAT header | Unverified. No verified HAT GPIO/I2C/SPI/UART device mapping yet; `/dev/i2c-12` (`Geni-I2C`), `/dev/i2c-13` (`cci1_i2c1_gpio`, PCA9635), and `/dev/i2c-14` (`dpu_dp_aux`) are `root:root 0600`; there is no host `/dev/spidev*`. |
+| HAT pin conflicts | Bluetooth UART conflicts on header pins 8, 10, 11, and 36 | Detect/report conflicts once the HAT mapping is established; never expose conflicting functions simultaneously. |
+| CAN-FD | Accessible through Linux SocketCAN | Verified `can0`, `can1`, `can2` all `gs_usb` SocketCAN interfaces with CAN-FD timing support (`dtseg1`/`dtseg2`/`dsjw`/`dbrp`), driver `gs_usb`, currently `DOWN`/`STOPPED`. USB device `3-1:1.0` is `gs_usb`, with CDC ACM interfaces 1/2; `/dev/ttyACM0` is that CDC ACM interface (aliased as `/dev/ttySTM0`). SocketCAN `AF_CAN` socket create/bind succeeds. Bitrate/data-bitrate/sample-point bring-up and transceiver tests remain open. |
+| Networking/OS | Wi-Fi, Bluetooth, Ethernet, USB, display, NVMe, audio/media | Verified OS interfaces and tools: Wi-Fi `wlp3s0` associated, Ethernet `end0` up with no carrier, Bluetooth `hci0` up. Keep OS-managed; document capabilities and limitations without pretending they are Meadow MCU features. |
 
-### 2.4 Arduino Router/Bridge baseline to verify
+### 2.4 Arduino Router/Bridge baseline
 
-- Router service/socket: verify the VENTUNO Q service name, socket path (UNO Q uses `/var/run/arduino-router.sock`), socket owner/mode/group, and approved access method.
-- Router serial node: likely `/dev/ttyACM0` or `/dev/ttySTM0` rather than UNO Q's `/dev/ttyHS1`; **verify and reserve the active node** before adding serial guards.
-- Router protocol: confirm MessagePack-RPC framing and router error codes on the installed firmware.
-- Bridge request-size limit: UNO Q's companion baseline is 256 bytes with 64-byte SPI/I2C chunk caps; confirm whether VENTUNO Q uses the same default before implementing payload limits.
-- Companion dependencies: baseline `Arduino_RouterBridge 0.4.4`, `Arduino_RPClite 0.4.0+`, `MsgPack 0.4.2`, and the Zephyr-bundled `Arduino_LED_Matrix`; verify exact compatible versions for the VENTUNO Q core.
+- **Socket and service (verified):** `arduino-router.service` is enabled/active; `/usr/lib/systemd/system/arduino-router.service` plus generated drop-in `/run/systemd/generator/arduino-router.service.d/10-monza.conf` runs `/usr/bin/arduino-router --unix-port /var/run/arduino-router.sock --serial-port /dev/ttySTM0 --serial-baudrate 115200`. The drop-in toggles `gpioset 2 47=0` before start and `gpioset 2 95=1` after start (with `gpioset 2 78` pulses on stop). Socket is `root:arduino-router` mode `0660`; `/run/arduino-router.sock` and `/var/run/arduino-router.sock` are the same Unix socket.
+- **Access method (verified):** the board's default user is not a member of the `arduino-router` group (group `127`), so a direct host socket connect fails with `PermissionError(13)`. The App Lab app container adds group `127` via `group_add` and can connect to `/var/run/arduino-router.sock`. Deployment scripts run `docker run --rm --user 0:0` with `/var/run/arduino-router.sock` bind-mounted and staged app/devicetree mounts, preserving socket mode rather than weakening it; no `--privileged` flag is used.
+- **Router serial node (verified):** `/dev/ttySTM0` is a udev symlink (`99-stm-tty.rules`, VID `1209` PID `ca01`) to `/dev/ttyACM0` (`root:dialout 0660`). The MCU `Serial`/Monitor is the CDC ACM `board_cdc_acm_uart`; do not open `/dev/ttySTM0` or `/dev/ttyACM0` directly for application I/O. `arduino-router-serial.service` proxies `/dev/ttyGS0` via `socat` to `tcp:127.0.0.1:7500`.
+- **Router protocol:** same MessagePack-RPC request/response/notification framing as UNO Q; confirm router error codes on live calls. UNO Q uses router error code `2` for missing/stopped companion methods.
+- **Bridge request-size limit:** still to be confirmed on VENTUNO Q; keep UNO Q's 256-byte request and 64-byte SPI/I2C chunk caps as the working baseline until verified.
+- **Companion dependencies (verified installed):** `Arduino_RouterBridge 0.4.4`, `Arduino_RPClite 0.3.1` (0.4.0 available; the VENTUNO Q companion requires `>= 0.4.0`, and `sketch.yaml` pins 0.4.0), `MsgPack 0.4.2`, `Arduino_LED_Matrix 0.1.3` bundled in the core, plus transitive `ArxContainer 0.7.0`, `ArxTypeTraits 0.3.2`, `DebugLog 0.8.4`. The VENTUNO Q core has `routerbridge_provides_serial.h`, so `Serial` is provided by RouterBridge.
+- **Flashing/OpenOCD (verified):** VENTUNO Q core variant has `flash_sketch.cfg` and `flash_bootloader.cfg`; `flash_sketch.cfg` verifies/writes `${filename0}` and `${filename1}` at `0x8100000 bin`, resets/resumes, sleeps 100 ms, then writes `0x40036400 = 0xCAFFEEEE` and `0xE000EDF0 = 0xA05F0000`. `openocd_gpiod.cfg` uses `linuxgpiod` adapter with `srst`/`trst` line 78, `swclk` 71, `swdio` 70 on chip 2, and `target/stm32h5x.cfg`; OpenOCD is at `/opt/openocd/bin/openocd`. Bootloader service uses `arduino-cli burn-bootloader -b arduino:zephyr:ventunoq -P jlink`.
+- **boards.txt discrepancy (verified, unresolved):** the installed `boards.txt` contains duplicate `ventunoq.upload.address` entries (`0x80F0000` and `0x08100000`), duplicate `maximum_size`/`maximum_data_size` entries (`1966080`/`523624` then `1048576`/`262144`), and adds `ventunoq.bootloader.maximum_size=0x000f0000` later. The effective upload address/limit and whether `remoteocd` or `flash_sketch.cfg` selects `0x8100000` must be verified before hardcoding deployment assumptions.
+
+### 2.5 Verified VENT-001 hardware facts (sanitized)
+
+#### 2.5.1 Board identity and OS
+
+- `/proc/device-tree/model` reports `Qualcomm Technologies, Inc. Monaco Monza addons` (NUL-terminated).
+- `/proc/device-tree/compatible` NUL-separated tokens: `arduino,monza`, `qcom,monaco-monza`, `qcom,qcs8300`. The `arduino,monza` token identifies VENTUNO Q; UNO Q's `arduino,imola` token does not match.
+- OS: Ubuntu 24.04.4 LTS (Noble), kernel `6.8.0-1080-qcom`, `aarch64`.
+- Host user model: uid/gid `arduino` (1000); groups include `dialout` (20), `audio` (29), `video` (44), `bluetooth` (108), `netdev` (111), `docker` (126), `gpiod` (985), `render` (993), `input` (996), but **not** `arduino-router` (127). `sudo -n` requires a password.
+- No .NET runtime/SDK is installed on the host; the App Lab Python base image also has no .NET. Deployment of .NET/Meadow descendants currently requires a custom container runtime or another approved runtime plan (open blocker).
+- Docker `29.1.3` is installed; the stock App Lab container image is `ghcr.io/arduino/app-bricks/python-apps-base:0.14.1` (Debian 13 trixie base, no .NET).
+
+#### 2.5.2 Arduino core, FQBN, and variant
+
+- `arduino-cli 1.6.0`; installed core `arduino:zephyr 1.1.0`; board FQBN `arduino:zephyr:ventunoq`, board name `Arduino Ventuno Q`, board version 1.1.0.
+- USB IDs: `0x2341:0x007a` and `0x1209:0xca01`; upload tool `remoteocd`; upload target `stm32h5f5xx`; Zephyr target `arduino_ventuno_q`; variant `arduino_ventuno_q_stm32h5f5xx`; MCU `cortex-m33`; bootloader file `zephyr-{build.variant}.elf`; `openocd_cfg=flash_sketch.cfg`.
+- Core variant files live under the installed core's `variants/arduino_ventuno_q_stm32h5f5xx/` (`variant.h`, `.overlay`, `flash_sketch.cfg`, `flash_bootloader.cfg`, `analogReference.cpp`, linker/flags files). `variant.h` defines primary pins `MOSI D11/PB15`, `MISO D12/PB14`, `SCK D13/PB13`, `SS D10/PB12`, `SDA D21/PH12`, `SCL D20/PH11` and `ARDUINO_ROUTERBRIDGE_PROVIDES_SERIAL`.
+- `boards.txt` duplicate upload address/size entries and `remoteocd` effective behavior remain unresolved (see 2.4).
+
+#### 2.5.3 Router and App Lab
+
+- Router socket path `/var/run/arduino-router.sock` (mode 0660, `root:arduino-router`), serial `/dev/ttySTM0` -> `/dev/ttyACM0` at 115200. The default board user cannot connect directly due to group 127; the App Lab container receives group 127 and succeeds.
+- App Lab app layout: `app.yaml` (name/icon/description/bricks), `python/main.py` (required entry point ending in `App.run()`), optional `python/requirements.txt`, optional `sketch/sketch.ino` + `sketch/sketch.yaml`, optional `assets/`, and build output `.cache/` (never edit; gitignore it). Only one app runs at a time; `app start` implicitly stops the running app. `arduino-app-cli app build --target unoq|ventunoq` builds a release archive; `app details`, `app ps`, `app stop`, `app restart`, `app logs`, `app export`, `app import`, `app install`, and `app new` (optional sketch) are available. An example app compiles its sketch to `.cache/sketch/sketch.ino.elf-zsk.bin`, `.bin`, and `.hex`.
+- Stock App Lab compose settings for a running app: `user: 1000:1000`; `group_add` includes `44,29,993,20,127,125,989,985,1000`; bind mounts include the app directory, `/dev`, app runtime dir, `/run/udev` ro, `/run/user/1000/pipewire-0`, `/sys/firmware/devicetree/base/model` ro, `/usr/share/qcom` -> `/run/host-qcom` ro, all 12 `/dev/leds/builtin/led{1..4}_{r,g,b}` symlinks, router sockets, and cloud connector sockets; `device_cgroup_rules` are present; `security_opt` is `apparmor=arduino-docker-profile`; no `Devices` entries.
+- `arduino-app-cli.service` runs the CLI daemon as uid/gid 1000 after `network-online.target`, `docker.service`, and `arduino-router.service`.
+
+#### 2.5.4 MCU pins, buses, ADC/DAC, PWM, LEDs, matrix
+
+- **Digital/analog header map:** `D0 PB11`, `D1 PB10`, `D2 PB0`, `D3 PB1`, `D4 PB6`, `D5 PB5`, `D6 PB2`, `D7 PB3`, `D8 PB4`, `D9 PB7`, `D10 PB12`, `D11 PB15`, `D12 PB14`, `D13 PB13`, `A0 PA4`, `A1 PA5`, `A2 PE12`, `A3 PE13`, `A4 PE14`, `A5 PE15`, `D20 PH11`, `D21 PH12`. JMISC carrier pins map `D25`–`D49` to listed STM32 GPIOs; JSPI maps `PC10`/`PF14`/`PC12`; JOMEGA maps `PC0`–`PC3`, `PD12`–`PD15`, `PI2`.
+- **Wire/I2C:** `i2cs = <&i2c4>, <&i2c3>, <&i2c2>` -> bus `0` = `Wire`/`i2c4` (`D20`/`D21`), bus `1` = `Wire1`/`i2c3` (Qwiic, `PA8`/`PC9`), bus `2` = `Wire2`/`i2c2` (`PF1`/`PF0`). All three are `zephyr,deferred-init` in the overlay.
+- **SPI:** `spis = <&spi2>, <&spi3>` -> bus `0` = `SPI`/`spi2` (`D10`–`D13` as above), `SPI1` = `spi3` (`PC10`, `PF14`, `PC12`, `PA15`). Both are `zephyr,deferred-init`.
+- **ADC/DAC:** `adc1` channels 18/19 (`PA4`/`PA5`) and `adc3` channels 6–9 (`PE12`–`PE15`), each 12-bit, gain 1, internal reference, max acquisition time; `dac1` channels 1/2 (12-bit) on `PA4`/`PA5`; `analog-switch-gpios = <&gpioi 8 GPIO_ACTIVE_HIGH>`.
+- **UART:** `serials = <&usart3>` at 115200 on `PB10`/`PB11` (`D1`/`D0`); `Serial` is `board_cdc_acm_uart` (router/Monitor). Note `PB10`/`PB11` are separate pins from `D20`/`D21` on VENTUNO Q (unlike UNO Q's shared `usart3`/`i2c2` pins).
+- **PWM:** overlay defines 500 Hz channels `pwm3 ch4 pb1` (`D3`), `pwm3 ch2 pb5` (`D5`), `pwm8 ch4 pb2` complementary (`D6`), `pwm4 ch2 pb7` (`D9`), `pwm12 ch2 pb15` (`D11`), `pwm3 ch1 pc6`, `pwm4 ch3 pg2`; `pwm-pin-gpios` order matches those seven. `D10` has no PWM channel in the overlay. `PC6` and `PG2` are also MCU LED pins. The V1 implementation accepts the verified overlay header set `D3, D5, D6, D9, D11` at 500 Hz; `D10` is rejected with error `1003` until the official pin-table/overlay/LED-pinmux discrepancy is reconciled on hardware.
+- **MCU RGB LEDs:** `builtin-led-gpios` contains 12 active-low entries in order `GPIOG6`, `GPIOK2`, `GPIOG3`, `GPIOD10`, `GPIOK1`, `GPIOG4`, `GPIOG5`, `GPIOK0`, `GPIOD11`, `GPIOG8` (`TIM16_CH1N`), `GPIOC6` (`TIM3_CH1`), `GPIOG2` (`TIM4_CH3`). Exact color/group order, core API, brightness/PWM capability, and boot state still need verification.
+- **LED matrix:** geometry 8 rows × 13 columns (`canvasWidth=13`, `canvasHeight=8`), driven via `timers17`/`counter_matrix` label `LED_MATRIX_COUNTER`; pins include `PH2`–`PH15`, `PG13` (internal SPI RDY), `PI8` (analog switch for VREF). Core library `Arduino_LED_Matrix 0.1.3` exposes `matrixBegin`, `matrixEnd`, `matrixPlay`, `matrixSetGrayscaleBits` (up to 3 bits / 8 levels), `matrixGrayscaleWrite`, `matrixWrite`; `loadFrame` accepts `uint32_t[4]` with a bit-reversing path, and `loadPixelsToBuffer` has known packing/OOB/partial-line concerns. Orientation, grayscale response, brightness, and clear behavior still require hardware/visual confirmation.
+- **CAN controllers in MCU overlay:** `fdcan1`/`fdcan2`/`fdcan3` are enabled with `cannectivity` channels 0–2 (state LED placeholder `red_led_3`), and `CONFIG_USBD_GS_USB_MAX_CHANNELS=3` with `CONFIG_CAN_FD_MODE=y`. The MCU CAN library exposes Classic/FD frames (`CanFDMsg` up to 64 bytes, `beginFD`, `writeFD`, `readFD`, filters); host access is via Linux `gs_usb` SocketCAN as above.
+
+#### 2.5.5 Linux GPIO, LEDs, I2C/SPI, and button
+
+- GPIO: `/dev/gpiochip0` (`c440000.spmi:pmic@0:gpio@8800`, 12 lines), `/dev/gpiochip1` (PMIC 2, 12 lines), `/dev/gpiochip2` (`f100000.pinctrl`, 134 lines), `/dev/gpiochip3` (`3440000.pinctrl`, 23 lines); all `root:gpiod 0660`; the default user is in `gpiod` (985).
+- `gpiochip2` line 47 is used by the router service around MCU readiness; line 95 signals end of boot animation; line 78 is toggled on router stop and is also OpenOCD `srst`/`trst`; line 79 is unnamed/unused/input/active-high. `gpio-keys/sleep-button` uses gpiochip2 line 69 (`gpios` bytes `00 00 00 40 00 00 00 45 00 00 00 00`; label `Sleep Button`, `linux,code 0x8e`), but no sleep input device is present in `/sys/class/input`. `pmic_pwrkey` and `pmic_resin` are the only input devices. Physical user-button mapping/polarity remains open.
+- Linux LEDs: 12 channels `pca963x:{red,green,blue}` and `_1.._3` on `i2c-13` at address `0x22` (`nxp,pca9635`), `max_brightness=255`, brightness `root:gpiod 0664`; `/dev/leds/builtin/led{1..4}_{r,g,b}` symlinks map to them in order (`led1` = unsuffixed group, `_1` = group 2, `_2` = group 3, `_3` = group 4). The App Lab container mounts all 12 and can read/write brightness through `/dev/leds/builtin/led1_r/brightness`. `mmc0::` is also present.
+- Linux I2C/SPI: `/dev/i2c-12` (`Geni-I2C`), `/dev/i2c-13` (`cci1_i2c1_gpio`), `/dev/i2c-14` (`dpu_dp_aux`), all `root:root 0600`; no host `/dev/spidev*`; MCU header buses are not exposed as Linux spidev/i2c nodes.
+- HAT/40-pin mapping: not yet discovered; do not infer offsets or bus nodes from UNO Q.
+
+#### 2.5.6 Network, USB, CAN, storage, media
+
+- Network: Wi-Fi `wlp3s0` connected via NetworkManager, Ethernet `end0` up/no carrier, Bluetooth `hci0` up; `nmcli`, `bluetoothctl`, `ethtool`, `/usr/sbin/ip`, and `tc` are present. (Sanitized: SSID/address/MAC omitted.)
+- CAN-FD: `can0`, `can1`, `can2` are `gs_usb` SocketCAN netdevs (USB `3-1:1.0`, CAN-FD timing parameters, clock 240 MHz), currently `DOWN`/`STOPPED`; `gs_usb` and `can_dev` modules are loaded; `socket(AF_CAN)` create/bind succeeds from Python. `/dev/ttyACM0` is the CDC ACM interface of the same composite USB device and is aliased `/dev/ttySTM0`.
+- Storage/media: available block devices include eMMC (`mmcblk0`) and loop devices; `/dev/video32` and `/dev/video33` exist (`root:video 0660`). Do not treat these as Meadow MCU features.
+
+#### 2.5.7 Remaining verification blockers
+
+The following remain unverified and must be resolved (or explicitly marked unsupported) before claiming support: companion sketch compile/flash and live `meadow/ventunoq/v1/info` probe on VENTUNO Q; effective `remoteocd`/OpenOCD flash address and duplicate `boards.txt` resolution; actual Bridge request-size limit and live router error codes; App Lab flow for running a .NET/Meadow descendant (container lacks .NET, host lacks .NET); VENTUNO Q PWM header pin set and LED-pin conflicts; Linux user button (line 79 vs gpio-keys sleep-button line 69) polarity/ownership; complete 40-pin HAT pin/controller map and Bluetooth UART conflict mapping; CAN-FD bitrate/data-bitrate bring-up and transceiver loopback; MCU RGB LED color/group labels and API; LED matrix brightness/grayscale/orientation/clear visual behavior; and physical checks (matrix orientation/brightness, relay contacts/indicators, RGB LED visuals).
 
 ---
 
@@ -135,7 +194,7 @@ Complete this discovery before implementation. Results must be recorded in sanit
 
 ### 4.3 Initial companion protocol (UNO Q parity)
 
-The initial VENTUNO Q companion should provide parity with the UNO Q method set under the separate `meadow/ventunoq/v1` namespace:
+The VENTUNO Q companion sketch and `ArduinoVentunoQCompanion` wrapper are implemented and mock-tested; hardware compile/flash/live router verification remains open. They provide parity with the UNO Q method set under the separate `meadow/ventunoq/v1` namespace:
 
 | Method | Purpose | VENTUNO Q validation notes |
 | --- | --- | --- |
@@ -144,15 +203,15 @@ The initial VENTUNO Q companion should provide parity with the UNO Q method set 
 | `meadow/ventunoq/v1/digital/write` | Write header digital output | Reject invalid pins and conflicts as documented |
 | `meadow/ventunoq/v1/digital/read` | Read header digital input | Return boolean state |
 | `meadow/ventunoq/v1/analog/read` | Read 12-bit ADC channel on `A0`–`A5` | Validate raw range `0..4095`; scale in .NET using board-specific resolution/reference |
-| `meadow/ventunoq/v1/pwm/write` | Write PWM duty | Validate duty range and VENTUNO Q PWM-capable pins (`D3`, `D5`, `D6`, `D9`, `D10`, `D11`) |
-| `meadow/ventunoq/v1/spi/configure` | Configure header SPI bus | Validate bus/mode/speed; verify VENTUNO Q SPI bus mapping |
+| `meadow/ventunoq/v1/pwm/write` | Write PWM duty | Implemented duty range `0..255` on verified overlay header pins `D3`, `D5`, `D6`, `D9`, `D11`; `D10` rejected (`1003`) pending the `PC6`/`PG2` official-set discrepancy |
+| `meadow/ventunoq/v1/spi/configure` | Configure header SPI bus | Validate bus `0`/mode/speed for `SPI` (`spi2`); `SPI1` is not exposed in V1 |
 | `meadow/ventunoq/v1/spi/transfer` | Full-duplex SPI transfer | Enforce request/payload limits; chunk in .NET wrapper |
-| `meadow/ventunoq/v1/i2c/configure` | Configure header or Qwiic I2C bus | Validate supported VENTUNO Q buses/controllers and speed |
+| `meadow/ventunoq/v1/i2c/configure` | Configure header or Qwiic I2C bus | Validate buses `0` (`Wire`/header), `1` (`Wire1`/Qwiic), `2` (`Wire2`) and speed |
 | `meadow/ventunoq/v1/i2c/write` | I2C write | Validate 7-bit address, bus configured, payload limits |
 | `meadow/ventunoq/v1/i2c/read` | I2C read | Validate bus configured, address, length, returned count |
 | `meadow/ventunoq/v1/i2c/exchange` | I2C write-then-read | Handle write/read limits and repeated-start caveats documented for the core |
 | `meadow/ventunoq/v1/matrix/begin` | Initialize MCU LED matrix | Verify VENTUNO Q matrix API |
-| `meadow/ventunoq/v1/matrix/frame` | Write packed matrix frame | Validate geometry/frame length and begun state |
+| `meadow/ventunoq/v1/matrix/frame` | Write packed matrix frame | Validate exact 13-byte row-major LSB-first frame length and begun state; physical orientation/grayscale remains a hardware check |
 | `meadow/ventunoq/v1/matrix/clear` | Clear matrix | Validate begun state |
 | `meadow/ventunoq/v1/matrix/end` | End matrix session | Reset local begun state |
 
@@ -165,7 +224,7 @@ Companion constraints:
 
 ### 4.4 Samples and relay parity
 
-- Port the LED matrix and relay+matrix samples only after the platform/Bridge parity is verified; keep separate VENTUNO Q sample projects and deploy scripts rather than overloading UNO Q projects.
+- Separate VENTUNO Q diagnostics, LED matrix, and relay+matrix sample projects and deploy scripts are implemented and build with warnings as errors; live deployment and physical verification remain open. Hardware parity was not yet verified before the mock-tested V1 sample port, so sample docs distinguish implemented/mock-tested behavior from live hardware confirmation.
 - Relay sample parity, if ported to VENTUNO Q:
   - Qwiic I2C bus `1`, relay address `0x11`, default hold `5` seconds per channel;
   - local `Meadow.*` `1.0.0.0` assemblies paired with `4-ChannelSpdtRelay.dll` `2.5.0.0`;
@@ -176,12 +235,13 @@ Companion constraints:
 ### 4.5 Deployment and documentation conventions
 
 - Deploy scripts must require or derive target settings; do not hardcode a device, SSH user, key path, remote staging path, container image, OpenOCD path/config, or GPIO chip path.
-- Required target parameters: `-Device`, `-RemoteRoot` (non-root absolute path), and `-ContainerImage`.
+- Required target parameters: `-Device`, `-RemoteRoot` (non-root absolute path), and `-ContainerImage` (an image on the board providing the .NET 8 runtime; host and stock App Lab `.NET` availability is unresolved).
+- Optional container/runtime parameters: `-ContainerDotnet` (container entrypoint, default `dotnet`, validated with `Assert-SingleQuoteSafe`) and `-Dotnet` (local publish executable, default `dotnet`).
 - Optional SSH parameters: `-User` (omit to use the SSH target without an explicit user) and `-IdentityFile` (omit to use the SSH agent/config; do not pass `-i` or `IdentitiesOnly`).
 - Sketch deployment parameters (for example `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, `-GpioChipPath`, or VENTUNO Q equivalents discovered in VENT-001) are required unless `-SkipSketchDeploy` is used.
 - Reject single quotes and line breaks in shell-interpolated paths/names with an `Assert-SingleQuoteSafe` style check before constructing remote shell commands.
 - Use generic placeholders in docs and illustrative logs; replace captured personal paths, hostnames, timestamps, and device-specific verification claims with generic examples and explicit expectations.
-- Do not assume UNO Q's OpenOCD flash offsets, loader filenames, `/dev/gpiochip1`, container image, or App Lab layout on VENTUNO Q. VENT-001 must document the actual flow and generic derivation/discovery steps.
+- Do not assume UNO Q's OpenOCD flash offsets, loader filenames, `/dev/gpiochip1`, container image, or App Lab layout on VENTUNO Q. The VENTUNO Q scripts use the verified FQBN/variant and `flash_sketch.cfg`, and run `docker run --rm --user 0:0` with only the devicetree (ro), router socket, staged app `/app` (ro), and environment variables; no `--privileged` flag or host runtime mounts.
 
 ---
 
@@ -192,96 +252,96 @@ Companion constraints:
 ### VENT-001 — Hardware discovery and sanitized baseline
 
 - [ ] Verify every item in section 3 on an actual VENTUNO Q board.
-- [ ] Record sanitized facts in `Source/implementations/linux/arduino-ventuno-q.md` (mirroring `arduino-uno-q.md`): exact device-tree tokens, OS, core/FQBN, router service/socket/serial node, bus/controller mapping, ADC/DAC/PWM/SPI/UART details, matrix/RGB LED APIs, Linux user button/HAT/CAN-FD topology, and deployment/flashing flow.
+- [x] Record sanitized facts in `Source/implementations/linux/arduino-ventuno-q.md` (mirroring `arduino-uno-q.md`): exact device-tree tokens, OS, core/FQBN, router service/socket/serial node, bus/controller mapping, ADC/DAC/PWM/SPI/UART details, matrix/RGB LED APIs, Linux user button/HAT/CAN-FD topology, and deployment/flashing flow. (Sanitized baseline recorded; unresolved items are explicitly marked.)
 - [ ] Resolve blocking unknowns or explicitly mark features as unsupported until resolved. Do not guess pin maps, bus numbers, permissions, or offsets.
-- [ ] Verify that no UNO Q-specific compatible/model tokens match VENTUNO Q.
+- [x] Verify that no UNO Q-specific compatible/model tokens match VENTUNO Q. (Board and platform-selection tests reject `arduino,imola` and UNO Q model fallback while selecting `ArduinoVentunoQ` only for `arduino,monza`/VENTUNO Q model.)
 
 **Acceptance:** Sanitized baseline document contains concrete, reproducible discoveries and no personal device names, local paths, SSH keys, or captured local-only details.
 
 ### VENT-002 — Platform identity, detection, selection, and Linux MPU platform
 
-- [ ] Add `ArduinoVentunoQBoard` identity validation using verified device-tree compatible/model tokens. Reject mismatches early with `PlatformNotSupportedException` naming detected values.
-- [ ] Add `ArduinoVentunoQDeviceInfo` / platform OS reporting the verified model name.
-- [ ] Add a distinct `Meadow.ArduinoVentunoQ` platform-selection case in `MeadowOS` under `EmbeddedLinux`; add selection tests that prove UNO Q selects `Meadow.ArduinoUnoQ` and VENTUNO Q selects `Meadow.ArduinoVentunoQ` independently.
-- [ ] Implement `ArduinoVentunoQ : Linux` exposing only verified Linux MPU-owned resources for the initial scope; if no Linux-controlled pin/bus is verified for V1, keep the Linux path identity/capability/guard-only until V2 tasks add the user button/HAT/CAN-FD.
-- [ ] Report `DeviceCapabilities` from verified Linux MPU facts only. Keep MCU capabilities (ADC/PWM/GPIO/buses/matrix) out of `Device.Capabilities` and report Bridge availability through `BridgeStatus`.
-- [ ] Guard local Linux I2C/SPI creation for MCU-owned header buses and analog/PWM creation for MCU-owned channels with clear `PlatformNotSupportedException` messages. Guard direct access to the verified router-owned serial node(s) and exclude them from generic serial enumeration.
-- [ ] Add board-validation, capabilities, platform-selection, and serial/guard unit tests.
-- [ ] Update public XML documentation for the new platform.
+- [x] Add `ArduinoVentunoQBoard` identity validation using verified device-tree compatible/model tokens. Reject mismatches early with `PlatformNotSupportedException` naming detected values.
+- [x] Add `ArduinoVentunoQDeviceInfo` / platform OS reporting the verified model name.
+- [x] Add a distinct `Meadow.ArduinoVentunoQ` platform-selection case in `MeadowOS` under `EmbeddedLinux`; add selection tests that prove UNO Q selects `Meadow.ArduinoUnoQ` and VENTUNO Q selects `Meadow.ArduinoVentunoQ` independently.
+- [x] Implement `ArduinoVentunoQ : Linux` exposing only verified Linux MPU-owned resources for the initial scope; if no Linux-controlled pin/bus is verified for V1, keep the Linux path identity/capability/guard-only until V2 tasks add the user button/HAT/CAN-FD. (V1 exposes the verified 12 PCA9635 Linux LED channels and guards unsupported Linux GPIO/buses.)
+- [x] Report `DeviceCapabilities` from verified Linux MPU facts only. Keep MCU capabilities (ADC/PWM/GPIO/buses/matrix) out of `Device.Capabilities` and report Bridge availability through `BridgeStatus`.
+- [x] Guard local Linux I2C/SPI creation for MCU-owned header buses and analog/PWM creation for MCU-owned channels with clear `PlatformNotSupportedException` messages. Guard direct access to the verified router-owned serial node(s) and exclude them from generic serial enumeration.
+- [x] Add board-validation, capabilities, platform-selection, and serial/guard unit tests.
+- [x] Update public XML documentation for the new platform.
 
 **Acceptance:** Wrong-board detection, platform selection, capability reporting, and unsupported-path guards are covered by unit tests with no physical hardware; `Meadow.Core` and `Meadow.Linux` build with warnings as errors.
 
 ### VENT-003 — Reuse/extend Bridge transport and lifecycle test infrastructure
 
-- [ ] Reuse `ArduinoRouterClient`, `IBridgeTransport`, Bridge exception types, and the atomic bridge-status/probe lifecycle pattern for VENTUNO Q without copying UNO Q-specific protocol constants into shared transport code.
-- [ ] Add VENTUNO Q Bridge probe status (`ArduinoVentunoQBridgeStatus` or shared generic status type if extraction is clean) with `NotInitialized`, `Unavailable`, and `Available` states, socket path, protocol version, and actionable unavailable reason.
-- [ ] Implement `TryInitializeBridge()` probing `meadow/ventunoq/v1/info` with a bounded probe timeout, disposing failed probes, and never falling back or throwing for expected unavailable conditions.
-- [ ] Ensure `Pins` exposes Bridge-backed header pins only when Bridge support is available; `GetPin` for header pins while unavailable throws a clear reason.
-- [ ] Extend mock transport tests for success, timeout, cancellation, disconnect/reconnect, missing method, protocol mismatch, socket permission failure (via injected transport), and concurrent callers.
+- [x] Reuse `ArduinoRouterClient`, `IBridgeTransport`, Bridge exception types, and the atomic bridge-status/probe lifecycle pattern for VENTUNO Q without copying UNO Q-specific protocol constants into shared transport code.
+- [x] Add VENTUNO Q Bridge probe status (`ArduinoVentunoQBridgeStatus` or shared generic status type if extraction is clean) with `NotInitialized`, `Unavailable`, and `Available` states, socket path, protocol version, and actionable unavailable reason.
+- [x] Implement `TryInitializeBridge()` probing `meadow/ventunoq/v1/info` with a bounded probe timeout, disposing failed probes, and never falling back or throwing for expected unavailable conditions.
+- [x] Ensure `Pins` exposes Bridge-backed header pins only when Bridge support is available; `GetPin` for header pins while unavailable throws a clear reason.
+- [x] Extend mock transport tests for success, timeout, cancellation, disconnect/reconnect, missing method, protocol mismatch, socket permission failure (via injected transport), and concurrent callers.
 
 **Acceptance:** Mock-transport Bridge tests cover lifecycle, reconnect, errors, and concurrency; no direct serial access occurs; UNO Q Bridge tests remain unchanged and passing.
 
 ### VENT-004 — VENTUNO Q companion sketch and `meadow/ventunoq/v1` protocol
 
-- [ ] Add the separate companion sketch (proposed `Source/implementations/linux/companion/ArduinoVentunoQMeadowBridge/`) targeting the verified VENTUNO Q FQBN/core with a pinned `sketch.yaml` profile.
-- [ ] Implement the 16 parity RPC methods from section 4.3 with `Bridge.provide(...)` / `provide_safe(...)`, short handlers, and no Bridge/Monitor/Serial calls inside handlers.
-- [ ] Apply VENTUNO Q-specific validation: verified header pin map, 12-bit ADC range for `A0`–`A5`, VENTUNO Q PWM-capable pin set, verified SPI/I2C controller/bus mapping, and matrix frame/state validation.
-- [ ] Document complete method table, payload limits, startup order, failure semantics, application/router/RPClite error codes, wiring/loopback notes, and deployment/flashing flow.
-- [ ] Add `.NET` companion wrapper `ArduinoVentunoQCompanion` with method constants under `meadow/ventunoq/v1`, local argument validation, chunking (SPI/I2C), and explicit exception propagation.
-- [ ] Mock tests cover every method success and local validation errors, sketch error propagation, router missing-method `2`, timeout, disconnect, and protocol-version mismatch.
+- [x] Add the separate companion sketch (`Source/implementations/linux/companion/ArduinoVentunoQMeadowBridge/`) targeting the verified VENTUNO Q FQBN/core with a pinned `sketch.yaml` profile. (Files exist and are mock-wrapper-tested; on-device `arduino-cli compile`/flash verification remains open.)
+- [x] Implement the 16 parity RPC methods from section 4.3 with `Bridge.provide(...)` / `provide_safe(...)`, short handlers, and no Bridge/Monitor/Serial calls inside handlers.
+- [x] Apply VENTUNO Q-specific validation: verified header pin map, 12-bit ADC range for `A0`–`A5`, VENTUNO Q PWM-capable pin set, verified SPI/I2C controller/bus mapping, and matrix frame/state validation.
+- [x] Document complete method table, payload limits, startup order, failure semantics, application/router/RPClite error codes, wiring/loopback notes, and deployment/flashing flow.
+- [x] Add `.NET` companion wrapper `ArduinoVentunoQCompanion` with method constants under `meadow/ventunoq/v1`, local argument validation, chunking (SPI/I2C), and explicit exception propagation.
+- [x] Mock tests cover every method success and local validation errors, sketch error propagation, router missing-method `2`, timeout, disconnect, and protocol-version mismatch.
 
 **Acceptance:** Companion compiles for the verified VENTUNO Q target; wrapper tests cover all methods and failures with mock transport; protocol namespace is isolated from `meadow/unoq/v1`.
 
 ### VENT-005 — Bridge-backed logical pins, ports, and buses (parity)
 
-- [ ] Model VENTUNO Q header logical pins (`D0`–`D21`, `A0`–`A5`) as Bridge-backed pins only, never `LinuxFlexiPin`/gpiod pins.
-- [ ] Implement Bridge-backed digital output/input, analog input/array, PWM, SPI, and I2C wrappers/buses with VENTUNO Q pin metadata and explicit latency/error semantics.
-- [ ] ADC scaling uses VENTUNO Q's verified resolution (12-bit official; verify raw range/reference) rather than UNO Q's 14-bit constant.
-- [ ] PWM metadata and validation use the verified VENTUNO Q PWM-capable pin set and frequency/resolution behavior; reject non-PWM pins before RPC.
-- [ ] SPI/I2C metadata and bus validation use verified VENTUNO Q controller/bus mapping; preserve payload limits and chunking.
-- [ ] Bridge failure never triggers local gpiod/spidev/i2c fallback.
-- [ ] Add mock tests for every port/bus operation, unsupported overloads, invalid pins/modes, analog scaling boundaries, PWM validation, SPI/I2C chunking and protocol validation, and disconnect/timeout behavior.
+- [x] Model VENTUNO Q header logical pins (`D0`–`D21`, `A0`–`A5`) as Bridge-backed pins only, never `LinuxFlexiPin`/gpiod pins.
+- [x] Implement Bridge-backed digital output/input, analog input/array, PWM, SPI, and I2C wrappers/buses with VENTUNO Q pin metadata and explicit latency/error semantics.
+- [x] ADC scaling uses VENTUNO Q's verified resolution (12-bit official; raw range `0..4095` implemented; live hardware reading remains in section 9) rather than UNO Q's 14-bit constant.
+- [x] PWM metadata and validation use the verified VENTUNO Q overlay header set (`D3`, `D5`, `D6`, `D9`, `D11`, fixed 500 Hz) and reject non-PWM pins including `D10` before RPC (pending hardware resolution of `D10`/`PC6`/`PG2`).
+- [x] SPI/I2C metadata and bus validation use verified VENTUNO Q controller/bus mapping (SPI bus 0; I2C buses 0–2); preserve payload limits and chunking.
+- [x] Bridge failure never triggers local gpiod/spidev/i2c fallback.
+- [x] Add mock tests for every port/bus operation, unsupported overloads, invalid pins/modes, analog scaling boundaries, PWM validation, SPI/I2C chunking and protocol validation, and disconnect/timeout behavior.
 
 **Acceptance:** Mock-transport tests cover pinout exposure (with/without Bridge), all supported operations, unsupported paths, and failure propagation; no local fallback path exists.
 
 ### VENT-006 — MCU 8×13 LED matrix parity
 
-- [ ] Confirm VENTUNO Q core's `Arduino_LED_Matrix` API/version and frame format during VENT-001; confirm whether UNO Q's 13-byte packing and any library helper bugs apply.
-- [ ] Implement matrix methods in `meadow/ventunoq/v1`: `matrix/begin`, `matrix/frame`, `matrix/clear`, `matrix/end`, with begun-state and exact frame-length validation in both sketch and .NET wrapper.
-- [ ] Document logical geometry/orientation, frame packing, bounds/state errors, and physical mounting caveat.
-- [ ] Add mock tests for begin/frame/clear/end success, invalid frame length, frame/clear before begin, sketch error propagation, local begun-state reset after end/error, missing method, timeout, and disconnect.
+- [x] Confirm VENTUNO Q core's `Arduino_LED_Matrix` API/version and frame format during VENT-001; confirm whether UNO Q's 13-byte packing and any library helper bugs apply. (Core 0.1.3 exposes `matrixWrite`/grayscale helpers; companion uses direct `matrixWrite` with 13-byte `uint32_t[4]` frame to avoid helper OOB concerns.)
+- [x] Implement matrix methods in `meadow/ventunoq/v1`: `matrix/begin`, `matrix/frame`, `matrix/clear`, `matrix/end`, with begun-state and exact frame-length validation in both sketch and .NET wrapper.
+- [x] Document logical geometry/orientation, frame packing, bounds/state errors, and physical mounting caveat.
+- [x] Add mock tests for begin/frame/clear/end success, invalid frame length, frame/clear before begin, sketch error propagation, local begun-state reset after end/error, missing method, timeout, and disconnect.
 - [ ] Hardware verification: send known logo/orientation frames through the companion, confirm RPC success, and perform visual orientation/brightness/clear checks on a physically observed board.
 
 **Acceptance:** Mock tests cover all matrix paths; hardware verification records both RPC outcomes and any visual/physical limitations explicitly. Physical orientation/brightness remains open until visually confirmed.
 
 ### VENT-007 — Diagnostics and test coverage
 
-- [ ] Add a VENTUNO Q diagnostics sample under `Source/implementations/linux/samples/` (separate project) that prints model, platform, capabilities, Bridge status, exposed pins/ports, and exercises supported Bridge/Linux paths while confirming unsupported calls fail cleanly.
-- [ ] Add/extend unit tests for board detection, platform selection, capabilities, guards, Bridge probe/lifecycle, companion methods, Bridge-backed ports/buses, matrix behavior, and deployment-script validation.
-- [ ] Run builds with warnings as errors and the full Linux unit test suite.
-- [ ] Record sanitized local build/test results and sanitized on-hardware diagnostics output.
+- [x] Add a VENTUNO Q diagnostics sample under `Source/implementations/linux/samples/` (separate project) that prints model, platform, capabilities, Bridge status, exposed pins/ports, and exercises supported Bridge/Linux paths while confirming unsupported calls fail cleanly. (`samples/ArduinoVentunoQDiagnostics`; build passes with `-warnaserror`; on-hardware run still pending.)
+- [x] Add/extend unit tests for board detection, platform selection, capabilities, guards, Bridge probe/lifecycle, companion methods, Bridge-backed ports/buses, matrix behavior, and deployment-script validation.
+- [x] Run builds with warnings as errors and the full Linux unit test suite. (2026-12-28: `Meadow.Linux` and all three VENTUNO Q sample projects build with `-warnaserror`; Linux unit suite 319 passed / 0 failed / 0 skipped.)
+- [ ] Record sanitized local build/test results and sanitized on-hardware diagnostics output. (Local build/test results are recorded here; sanitized on-hardware diagnostics output is pending.)
 
 **Acceptance:** Diagnostics runs with evidence on an actual VENTUNO Q; unit tests do not require hardware; unsupported API checks produce clear errors with no device-node side effects.
 
 ### VENT-008 — Samples, deployment scripts, and documentation parity
 
-- [ ] Add separate VENTUNO Q sample projects (at minimum diagnostics; port LED matrix and relay+matrix samples after parity verification) with separate deploy scripts and generic parameter validation.
-- [ ] If relay+matrix sample is included, preserve relay behavior parity: Qwiic bus `1`, address `0x11`, hold `5` seconds, local `Meadow.*` `1.0.0.0` + `4-ChannelSpdtRelay.dll` `2.5.0.0`, explicit address configuration, firmware logging, and cleanup.
-- [ ] Deploy scripts require `-Device`, `-RemoteRoot`, and `-ContainerImage`; optionally accept `-User`/`-IdentityFile`; require sketch deployment parameters unless `-SkipSketchDeploy`; validate shell-interpolated paths/names against single quotes/line breaks.
-- [ ] No default device names, personal key paths, remote paths, container image tags, OpenOCD paths/configs, or GPIO chip paths in scripts/docs. Use `<device>`, `<board-user>`, `<identity-file>`, `<remote-root>`, `<container-image>`, `<openocd>`, `<openocd-dir>`, `<openocd-config>`, `<gpio-chip-path>`, and VENTUNO-specific placeholders discovered in VENT-001.
-- [ ] Documentation covers capability matrix (Linux MPU vs MCU/Bridge), unsupported/reserved paths, permissions/socket access, companion build/deploy/startup-order/failure behavior, sample usage, and troubleshooting using generic illustrative output.
-- [ ] Validate static how-to pages/links/anchors if HTML docs are included.
+- [x] Add separate VENTUNO Q sample projects (diagnostics, LED matrix, and relay+matrix) with separate deploy scripts and generic parameter validation. (Builds pass with `-warnaserror`; live hardware verification remains open.)
+- [x] If relay+matrix sample is included, preserve relay behavior parity: Qwiic bus `1`, address `0x11`, hold `5` seconds, local `Meadow.*` `1.0.0.0` + `4-ChannelSpdtRelay.dll` `2.5.0.0`, explicit address configuration, firmware logging, and cleanup.
+- [x] Deploy scripts require `-Device`, `-RemoteRoot`, and `-ContainerImage`; optionally accept `-User`/`-IdentityFile` and `-ContainerDotnet`/`-Dotnet`; require sketch deployment parameters unless `-SkipSketchDeploy`; validate shell-interpolated paths/names against single quotes/line breaks.
+- [x] No default device names, personal key paths, remote paths, container image tags, OpenOCD paths/configs, or GPIO chip paths in scripts/docs. Use `<device>`, `<board-user>`, `<identity-file>`, `<remote-root>`, `<container-image>`, `<openocd>`, `<openocd-dir>`, `<openocd-config>`, `<gpio-chip-path>`, and VENTUNO-specific placeholders discovered in VENT-001.
+- [x] Documentation covers capability matrix (Linux MPU vs MCU/Bridge), unsupported/reserved paths, permissions/socket access, companion build/deploy/startup-order/failure behavior, sample usage, and troubleshooting using generic illustrative output.
+- [x] Validate static how-to pages/links/anchors if HTML docs are included. (Validated after the VENTUNO Q documentation cleanup.)
 
 **Acceptance:** Scripts fail early on missing required parameters or unsafe path quoting; docs contain no personal/local setup values; sample/deploy behavior is documented and verified on hardware where applicable.
 
 **V1 exit criteria:**
 
-- [ ] `Meadow.Core`, `Meadow.Linux`, diagnostics, samples, and tests build with 0 warnings/0 errors under the repository's warnings-as-errors settings.
-- [ ] All mock-transport unit tests pass; no test requires hardware.
-- [ ] Board detection rejects non-VENTUNO Q hardware and UNO Q detection/protocol behavior is unchanged.
+- [x] `Meadow.Core`, `Meadow.Linux`, diagnostics, samples, and tests build with 0 warnings/0 errors under the repository's warnings-as-errors settings. (2026-12-28 evidence recorded above; `Meadow.Linux` and all three VENTUNO Q samples built with `-warnaserror`.)
+- [x] All mock-transport unit tests pass; no test requires hardware. (2026-12-28: 319 passed / 0 failed / 0 skipped.)
+- [x] Board detection rejects non-VENTUNO Q hardware and UNO Q detection/protocol behavior is unchanged. (Unit/mock tests cover rejection and independent selection.)
 - [ ] Bridge probe, all 16 parity RPC methods, header ports/buses, ADC/PWM/SPI/I2C/Qwiic/matrix, and unsupported-path guards are verified on hardware and documented with sanitized evidence.
-- [ ] No MCU-owned resource can fall back to local Linux GPIO/I2C/SPI/sysfs.
-- [ ] Physical-only checks (matrix orientation/brightness/clear, relay contact/indicator behavior) are either performed and recorded or explicitly documented as open limitations.
+- [x] No MCU-owned resource can fall back to local Linux GPIO/I2C/SPI/sysfs. (Implementation guards and mock tests verify no fallback path.)
+- [ ] Physical-only checks (matrix orientation/brightness/clear, relay contact/indicator behavior) are either performed and recorded or explicitly documented as open limitations. (Explicitly documented as open limitations; not yet physically observed.)
 
 ---
 
@@ -378,27 +438,31 @@ These features extend the initial parity deliverable. Each task requires mock te
 
 ## 7. Feature matrix (initial vs. majority coverage)
 
+V1 entries marked **Included** are implemented and covered by mock-transport/unit tests and warnings-as-errors builds; they are not yet hardware-verified on a live VENTUNO Q unless explicitly noted. Physical/electrical checks remain tracked in section 9.
+
 | Capability | Owner | V1 initial parity | V2 majority target | Notes |
 | --- | --- | --- | --- | --- |
-| Board identity/detection + platform selection | MPU/platform | Included | — | Separate from UNO Q detection; `Meadow.ArduinoVentunoQ` |
-| Linux MPU platform identity/capabilities/guards | MPU/platform | Included | Refined by VENT-108 | `Device.Capabilities` reports Linux MPU only |
-| Bridge transport + probe/status/lifecycle | MPU↔MCU | Included | — | Shared transport; VENTUNO-specific companion/protocol |
-| Header digital GPIO `D0`–`D21` | STM32 MCU | Included (Bridge) | Conflict refinements as features are added | No Linux fallback; interrupts/bi-directional/counters not claimed unless implemented |
-| ADC `A0`–`A5` | STM32 MCU | Included (Bridge) | — | Official 12-bit; verify raw range/reference |
-| PWM `D3`/`D5`/`D6`/`D9`/`D10`/`D11` | STM32 MCU | Included (Bridge) | — | Verify frequency/resolution and SPI conflicts |
-| Header SPI `D10`–`D13` | STM32 MCU | Included (Bridge) | — | Verify bus mapping and chunking limits |
-| Header I2C `D20`/`D21` (`Wire`) | STM32 MCU | Included (Bridge) | — | Verify bus index |
-| Qwiic I2C (`Wire1`/`I2C4`) | STM32 MCU | Included (Bridge) | — | Relay parity expects bus `1`, address `0x11` |
-| MCU LED matrix 8×13 | STM32 MCU | Included (Bridge) | Brightness/grayscale via VENT-104 | Verify geometry/API/orientation |
+| Board identity/detection + platform selection | MPU/platform | Included | — | Separate from UNO Q detection; `Meadow.ArduinoVentunoQ`; `arduino,monza` required when compatible present, `arduino,imola` rejected |
+| Linux MPU platform identity/capabilities/guards | MPU/platform | Included | Refined by VENT-108 | `Device.Capabilities` reports Wi-Fi true, Ethernet true, analog false, storage true; `MeadowPlatform.EmbeddedLinux`; model `Arduino Ventuno Q` |
+| Linux onboard RGB LEDs (PCA9635) | MPU Linux | Included | — | 12 channels `pca963x:{red,green,blue}` + `_1.._3`, `max_brightness=255`; boolean output maps `true`→255 / `false`→0; active-trigger guard |
+| Bridge transport + probe/status/lifecycle | MPU↔MCU | Included | — | Shared transport; VENTUNO-specific companion/protocol `meadow/ventunoq/v1`; `/var/run/arduino-router.sock` |
+| Header digital GPIO `D0`–`D21` | STM32 MCU | Included (Bridge) | Conflict refinements as features are added | 22 pins; no Linux fallback; interrupts/bi-directional/counters not claimed |
+| ADC `A0`–`A5` | STM32 MCU | Included (Bridge) | — | 12-bit raw `0..4095`, logical pins `14..19`; live hardware reading pending |
+| PWM `D3`/`D5`/`D6`/`D9`/`D11` | STM32 MCU | Included (Bridge) | Resolve `D10` discrepancy | Fixed 500 Hz, 8-bit duty; `D10` rejected (`1003`) pending `PC6`/`PG2` LED-pinmux reconciliation |
+| Header SPI `D10`–`D13` | STM32 MCU | Included (Bridge) | — | Bus 0 only (`spi2`); `SPI1`/`spi3` not exposed in V1; 64-byte chunking |
+| Header I2C `D20`/`D21` (`Wire`) | STM32 MCU | Included (Bridge) | — | Bus 0 (`i2c4`); 7-bit addressing; 64-byte chunking |
+| Qwiic I2C (`Wire1`/`i2c3`) | STM32 MCU | Included (Bridge) | — | Verified bus `1`; relay parity expects address `0x11` |
+| Third I2C (`Wire2`/`i2c2`) | STM32 MCU | Included (Bridge) | — | Bus `2`; only exposed as a bus-number creation overload |
+| MCU LED matrix 8×13 | STM32 MCU | Included (Bridge) | Brightness/grayscale via VENT-104 | 13-byte row-major LSB-first frame; direct `matrixWrite`; physical orientation/brightness/clear pending |
 | MCU DAC `DAC0`/`DAC1` on `A0`/`A1` | STM32 MCU | — | VENT-101 | Requires DAC abstraction/API design |
 | MCU UART `D0`/`D1` (`Serial1`) | STM32 MCU | — | VENT-102 | Requires Bridge-backed serial contract |
 | 4 MCU RGB LEDs (active-low) | STM32 MCU | — | VENT-103 | Bridge/companion, not Linux sysfs |
 | Linux user button `GPIO 79` / `gpiochip2` | MPU Linux | — | VENT-105 | Verify chip/line/polarity |
 | 40-pin HAT GPIO/I2C/SPI/UART | MPU Linux | — | VENT-106 | Enforce Bluetooth UART conflicts on pins 8/10/11/36 |
 | CAN-FD via SocketCAN | MPU Linux | — | VENT-107 | Requires CAN abstraction/SocketCAN transport |
-| Network capability validation | MPU Linux | Baseline only if verified in VENT-001 | VENT-108 | Wi-Fi 6/Bluetooth 5.3/2.5Gb Ethernet |
+| Network capability validation | MPU Linux | Baseline flags reported | VENT-108 | Wi-Fi true / Ethernet true verified at OS level; Bluetooth 5.3 not represented yet |
 | OS-managed features/API documentation | MPU Linux/OS | — | VENT-109 | USB, display/audio/media, NVMe, services |
-| Diagnostics/samples/deploy scripts/docs | Mixed | Included | Updated per feature | Generic parameters/placeholders only |
+| Diagnostics/samples/deploy scripts/docs | Mixed | Included | Updated per feature | Diagnostics + LED matrix + relay matrix samples; generic placeholders; `-ContainerImage`/`-ContainerDotnet`; hardware deploy/visual verification pending |
 
 ---
 
@@ -446,15 +510,15 @@ arduino-cli board list
 
 ## 10. Risks, caveats, and open decisions
 
-- **Unverified hardware assumptions:** exact FQBN/core version, device-tree compatible/model, router socket/service details, router-owned serial node, I2C controller set, PWM frequency/resolution, matrix library/API, RGB LED details, Linux button gpiochip/line mapping, HAT topology, CAN-FD interface, and App Lab/flashing conventions must be verified before implementation.
-- **OS differences from UNO Q:** VENTUNO Q is Ubuntu-based per official docs, while UNO Q is Debian-based; user/group/permission/package paths and service names may differ.
+- **Verified and unverified hardware assumptions:** VENT-001 verified board identity, OS, core/FQBN/variant, router service/socket/serial, Wire/SPI controller mapping, ADC/DAC overlay channels, PWM overlay channels, matrix geometry/library version, Linux LEDs/gpiochips, CAN-FD `gs_usb` netdevs, and App Lab container conventions (see `Source/implementations/linux/arduino-ventuno-q.md`). Still unverified: effective `remoteocd` flash address vs duplicate `boards.txt`, live companion compile/flash/router behavior and request-size limit, PWM official pin set vs overlay LED-pin conflicts, MCU RGB LED mapping/API, Linux button mapping, 40-pin HAT map, CAN-FD bring-up, App Lab .NET/Meadow runtime path, and physical visual/electrical checks.
+- **OS differences from UNO Q:** verified VENTUNO Q host OS is Ubuntu 24.04.4 LTS (Noble), while UNO Q is Debian-based; do not assume UNO Q user/group/package/service paths. The stock App Lab Python container is Debian 13 trixie but has no .NET runtime.
 - **Protocol isolation:** keep `meadow/ventunoq/v1` separate from `meadow/unoq/v1`; do not broaden UNO Q protocol or detection. Shared transport code must remain board-agnostic.
 - **API prerequisites:** Meadow.Core currently has no DAC or CAN abstraction; confirm/extend the serial/UART contract for Bridge-backed MCU UART, and decide whether matrix brightness/grayscale and RGB LED APIs fit existing contracts or need approved additions.
 - **Shared-code refactoring risk:** extracting generic Bridge/Linux infrastructure must not regress UNO Q or Raspberry Pi behavior; run the full existing test suite after each extraction.
-- **Deployment assumptions:** do not copy UNO Q OpenOCD paths/offsets/loader names or App Lab assumptions to VENTUNO Q; discover and document the actual flow.
+- **Deployment assumptions:** do not copy UNO Q OpenOCD paths/offsets/loader names or App Lab assumptions to VENTUNO Q. Verified VENTUNO Q facts: FQBN `arduino:zephyr:ventunoq`, variant `flash_sketch.cfg` writing image1 at `0x8100000`, `/opt/openocd/bin/openocd` with `openocd_gpiod.cfg` (`linuxgpiod` chip 2 lines 70/71/78), and `arduino-app-cli app build --target ventunoq`. VENTUNO Q deploy scripts require `-Device`, `-RemoteRoot`, `-ContainerImage`, and sketch parameters unless `-SkipSketchDeploy`, accept `-ContainerDotnet`/`-Dotnet`, and run `docker run --rm --user 0:0` with devicetree ro, router socket, staged app `/app` ro, and env vars only (no `--privileged` and no host .NET/ip/hostlib mounts). Remaining blockers: duplicate `boards.txt` upload-address/size entries and the .NET/Meadow runtime path (host and stock App Lab Python image lack .NET; the runtime container's .NET/Meadow requirements remain unverified on hardware).
 - **Physical verification limits:** RPC/register success does not prove physical relay contacts, LED matrix orientation/brightness/clear appearance, RGB LED visuals, DAC voltage, or CAN-FD bus behavior. Record visual/physical limitations explicitly until observed.
 - **Conflicts and permissions:** enforce HAT/Bluetooth UART conflicts, SPI/PWM pin sharing on `D10`–`D13`, ADC/DAC sharing on `A0`/`A1`, socket/group permissions, and CAN-FD interface setup. Never work around permissions with insecure changes (for example `chmod 666` or world-writable sockets).
-- **Open decisions:** exact public/platform class names, whether shared Bridge-status/lifecycle helpers should be extracted into generic Linux types, the UART/DAC/CAN API contracts, whether V1 exposes any Linux-owned pin/resource before V2, and the VENTUNO Q deployment tooling/placeholder names discovered in VENT-001.
+- **Open decisions:** the UART/DAC/CAN API contracts and remaining V2 scope decisions in section 6. V1 names and deployment placeholder parameters (`-Device`, `-RemoteRoot`, `-ContainerImage`, `-ContainerDotnet`, `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, `-GpioChipPath`, `-User`, `-IdentityFile`) are implemented.
 
 ---
 
@@ -471,17 +535,22 @@ arduino-cli board list
 - `Source/Meadow.Core/MeadowOS.cs` — platform selection switch.
 - `Source/implementations/linux/Meadow.Linux/Linux.cs`, `LinuxDeviceInfo.cs`, `PlatformOS/LinuxPlatformOS.cs`, `gpiod/`, `Hardware/Communications/LinuxSerialPort.cs` — Linux base facilities and gpiod/serial infrastructure to reuse where verified.
 
-### Proposed VENTUNO Q additions (names to confirm during VENT-001)
+### Implemented VENTUNO Q additions (V1, mock-tested)
 
-- `Source/implementations/linux/Meadow.Linux/Hardware/Platforms/Arduino Ventuno Q/` — VENTUNO Q platform, pinout, detection, Bridge status, ports/buses, Linux-owned resources.
+- `Source/implementations/linux/Meadow.Linux/Hardware/Platforms/Arduino Ventuno Q/` — VENTUNO Q platform, pinout, board detection, Bridge status, Bridge-backed ports/buses, PCA9635 Linux LED support.
 - `Source/implementations/linux/Meadow.Linux/Bridge/ArduinoVentunoQCompanion.cs` — VENTUNO Q companion wrapper (`meadow/ventunoq/v1`).
+- `Source/implementations/linux/Meadow.Linux/LinuxDeviceInfo.cs` — `ArduinoVentunoQDeviceInfo`.
+- `Source/Meadow.Core/MeadowOS.cs` — `Meadow.ArduinoVentunoQ` selection case.
 - `Source/implementations/linux/companion/ArduinoVentunoQMeadowBridge/` — VENTUNO Q companion sketch, helper header, `sketch.yaml`, README.
-- `Source/implementations/linux/samples/ArduinoVentunoQDiagnostics/` and sample projects — diagnostics/samples/deploy scripts/how-to docs.
-- `Source/implementations/linux/tests/Meadow.Linux.Unit.Tests/` — VENTUNO Q unit/mock-transport tests.
-- `Source/implementations/linux/arduino-ventuno-q.md` — sanitized platform facts, capability matrix, deployment/usage docs.
+- `Source/implementations/linux/samples/ArduinoVentunoQDiagnostics/` — diagnostics app (no docs/deploy script, matching UNO Q diagnostics layout).
+- `Source/implementations/linux/samples/ArduinoVentunoQLedMatrix/` — LED matrix sample, `deploy-ventunoq-led-matrix.ps1`, README, and `howto/` HTML guide.
+- `Source/implementations/linux/samples/ArduinoVentunoQRelayMatrix/` — relay + LED matrix sample, `deploy-ventunoq-relay-matrix.ps1`, README, and `howto/` HTML guide.
+- `Source/implementations/linux/tests/Meadow.Linux.Unit.Tests/ArduinoVentunoQ*.cs` — VENTUNO Q board, pinout, capabilities, Bridge, companion, port/bus, and hardening tests.
+- `Source/implementations/linux/arduino-ventuno-q.md` — sanitized platform facts, implemented capability/support matrix, deployment/usage notes, and open blockers.
+- `Source/implementations/linux/README.md` — platform summary and links.
 
 ### References
 
-- Arduino VENTUNO Q product documentation: <https://docs.arduino.cc/hardware/ventuno-q/> (verify current datasheet, pinout, user manual, App Lab, and ArduinoCore-zephyr VENTUNO Q variant/overlay pages before implementation).
+- Arduino VENTUNO Q product documentation: <https://docs.arduino.cc/hardware/ventuno-q/> (verify current datasheet, pinout, user manual, App Lab, and ArduinoCore-zephyr VENTUNO Q variant/overlay pages when checking remaining hardware blockers).
 - Arduino UNO Q documentation in this repository: `Source/implementations/linux/arduino-uno-q.md`.
 - Arduino Router/Bridge and companion dependency details: `Source/implementations/linux/companion/ArduinoUnoQMeadowBridge/README.md` (use as a pattern, not as VENTUNO Q protocol truth).

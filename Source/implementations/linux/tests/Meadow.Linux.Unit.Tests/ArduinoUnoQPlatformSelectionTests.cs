@@ -16,9 +16,12 @@ public class ArduinoUnoQPlatformSelectionTests
     [Fact]
     public void EmbeddedLinux_Selects_App_Targeting_ArduinoUnoQ()
     {
-        if (Resolver.Log == null)
+        lock (typeof(Resolver))
         {
-            Resolver.Services.GetOrCreate<Logger>();
+            if (Resolver.Log == null)
+            {
+                Resolver.Services.GetOrCreate<Logger>();
+            }
         }
 
         var method = typeof(MeadowOS).GetMethod(
