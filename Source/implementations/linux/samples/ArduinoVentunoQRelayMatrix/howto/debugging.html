@@ -349,6 +349,17 @@ docker info --format '{{.ServerVersion}}'</code></pre>
                         permissions.
                     </p>
                 </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Container device-tree detection</span>
+                    <p>
+                        If the run log reports <code>The current device is not an Arduino VENTUNO Q</code> with
+                        missing compatible/model values, the container cannot see the device tree. Docker masks
+                        <code>/sys/firmware</code>, so mount <code>/sys/firmware/devicetree/base</code> at a readable
+                        path and set <code>MEADOW_DEVICETREE_PATH</code> to it. The deploy script uses
+                        <code>/run/meadow/device-tree</code>.
+                    </p>
+                </div>
             </section>
 
             <section id="check-sketch">
@@ -421,6 +432,18 @@ test -r &lt;gpio-chip-path&gt; &amp;&amp; test -w &lt;gpio-chip-path&gt; \
                     bus 1 → router → companion <code>i2c/*</code> handlers → MCU <code>Wire1</code> → Grove board
                     at <code>0x11</code>. Check the run log in that order.
                 </p>
+
+                <div class="callout warn">
+                    <span class="callout-title">Observed live failure (2026-12-28)</span>
+                    <p>
+                        The live sample logged Bridge <code>Available</code> and all four digit frames loaded, then
+                        failed relay initialization at <code>0x11</code> with <code>BridgeRpcException</code> /
+                        application error <code>1005</code> (<code>i2c/write failed</code>). A 1..127 address scan
+                        on buses 1, 0, and 2 configured each bus but found zero ACK addresses; the i2c3 pinctrl
+                        entries are pull-up open-drain. No bus/address ACK has been observed yet, so check physical
+                        relay connection/power/cable/address, Qwiic connector selection, and pull-ups.
+                    </p>
+                </div>
 
                 <div class="code-block">
                     <div class="code-head">

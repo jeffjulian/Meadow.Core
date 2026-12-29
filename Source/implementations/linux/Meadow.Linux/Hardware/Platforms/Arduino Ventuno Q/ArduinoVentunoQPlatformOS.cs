@@ -1,18 +1,13 @@
-using Meadow.Hardware;
-using System.Linq;
-
 namespace Meadow;
 
 /// <summary>
 /// Provides platform OS services for the Arduino VENTUNO Q Linux MPU.
 /// </summary>
-internal sealed class ArduinoVentunoQPlatformOS : LinuxPlatformOS
+internal sealed class ArduinoVentunoQPlatformOS : ArduinoPlatformOS
 {
     /// <inheritdoc/>
-    public override SerialPortName[] GetSerialPortNames()
+    protected override bool IsReservedSerialPort(string? systemName)
     {
-        return base.GetSerialPortNames()
-            .Where(port => !ArduinoVentunoQ.IsReservedSerialPort(port.SystemName))
-            .ToArray();
+        return ArduinoVentunoQ.IsReservedSerialPort(systemName);
     }
 }

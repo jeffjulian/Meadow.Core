@@ -28,7 +28,7 @@ Monochrome frame for the Arduino UNO Q 8×13 LED matrix (8 rows × 13 columns = 
 - **Packed framebuffer:** LED index `i = row * 13 + col`; byte index `i / 8` (integer division); bit within byte `i % 8`, LSB-first (bit 0 = `0x01`).
 - 13 bytes = 104 bits exactly, so byte 12 uses bits 0..7 with no spare bits.
 - This matches a `matrixWrite`-style raw byte framebuffer as described above.
-- **Physical panel orientation has not been visually confirmed on hardware.** The companion accepts the 13-byte packed frames through `matrix/begin`/`matrix/frame`/`matrix/clear`/`matrix/end`, including this logo and the top-left `L` orientation pattern, but a remote verification setup may have no usable camera or visual observer. Depending on how the panel is mounted and scanned, the image may come out rotated 180°, mirrored, or row/column order may differ (for example serpentine scanning). Adjust in the sample after a physical hardware check (flip/rotate the 8×13 grid before packing, or transform the framebuffer in software).
+- **Physical panel orientation was visually verified on `UNOQ02` hardware** with this logo and the top-left `L` orientation pattern through `matrix/begin`/`matrix/frame`/`matrix/clear`/`matrix/end`. The panel rendered the expected orientation, brightness, and clear behavior. Other mounting configurations may produce rotated/mirrored/scan-order differences (for example serpentine scanning); flip/rotate the 8×13 grid before packing or transform the framebuffer in software if needed.
 
 ## Packed bytes
 

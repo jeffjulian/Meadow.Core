@@ -19,7 +19,7 @@ public partial class ArduinoVentunoQ
     /// explicitly by writing <c>none</c> to the LED's <c>trigger</c> file before turning the LED off.
     /// Writing <c>true</c> is allowed, though an active trigger may override the brightness value.
     /// </remarks>
-    public class LedOutputPort : LinuxLedOutputPort
+    public class LedOutputPort : ArduinoLedOutputPort
     {
         private const string FullBrightness = "255";
 
@@ -34,20 +34,10 @@ public partial class ArduinoVentunoQ
         }
 
         /// <inheritdoc/>
-        /// <exception cref="InvalidOperationException">Thrown when setting <see cref="State"/> to <c>false</c> while the LED's <c>trigger</c> file has an active selected trigger other than <c>none</c>; writing brightness <c>0</c> would detach the kernel trigger.</exception>
-        /// <exception cref="UnauthorizedAccessException">Thrown when setting <see cref="State"/> or reading it and the LED's sysfs files cannot be accessed because the current user lacks permission.</exception>
-        public override bool State
+        /// <exception cref="UnauthorizedAccessException">Thrown when setting <c>State</c> and the LED's sysfs files cannot be accessed because the current user lacks permission.</exception>
+        protected override void WriteState(bool value)
         {
-            get => base.State;
-            set
-            {
-                if (!value)
-                {
-                    EnsureNoActiveTrigger();
-                }
-
-                WriteBrightness(value ? FullBrightness : "0");
-            }
+            WriteBrightness(value ? FullBrightness : "0");
         }
 
         private void WriteBrightness(string value)
@@ -82,59 +72,6 @@ public partial class ArduinoVentunoQ
                     BrightnessPath,
                     ex);
             }
-        }
-
-        private void EnsureNoActiveTrigger()
-        {
-            string contents;
-            try
-            {
-                contents = File.ReadAllText(TriggerPath);
-            }
-            catch (FileNotFoundException)
-            {
-                // Without a trigger node, preserve the normal brightness write behavior.
-                return;
-            }
-            catch (DirectoryNotFoundException)
-            {
-                return;
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                throw new UnauthorizedAccessException(
-                    $"Not authorized to read '{TriggerPath}'. Cannot verify whether LED '{LedClassName}' has an active kernel trigger before writing brightness 0.",
-                    ex);
-            }
-
-            var activeTrigger = ParseSelectedTrigger(contents);
-            if (activeTrigger == null || string.Equals(activeTrigger, "none", StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            throw new InvalidOperationException(
-                $"LED '{LedClassName}' has active kernel trigger '{activeTrigger}' in '{TriggerPath}'. " +
-                "Writing brightness 0 would detach the kernel trigger. Clear the trigger explicitly by writing " +
-                $"'none' to '{TriggerPath}' before setting State to false.");
-        }
-
-        private static string? ParseSelectedTrigger(string contents)
-        {
-            var open = contents.IndexOf('[');
-            if (open < 0)
-            {
-                return null;
-            }
-
-            var close = contents.IndexOf(']', open + 1);
-            if (close < 0)
-            {
-                return null;
-            }
-
-            var selected = contents.Substring(open + 1, close - open - 1).Trim();
-            return selected.Length == 0 ? null : selected;
         }
     }
 }

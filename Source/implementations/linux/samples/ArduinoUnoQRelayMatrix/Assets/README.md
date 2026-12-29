@@ -78,9 +78,9 @@ The digits are 5 columns wide and 7 rows tall, centered horizontally in the 13-c
 - The sample loads the `.packed.txt` file at startup, parses whitespace-separated hex bytes, requires exactly 13 bytes, and checks the documented lit-pixel count before calling the companion sketch.
 - The sample also copies the human-readable `.txt` grids into the build/publish `Assets/` folder for reference; the runtime only reads the `.packed.txt` files.
 
-## Orientation caveat
+## Orientation verification
 
-**Physical panel orientation has not been visually confirmed on hardware.** The companion accepts all four packed frames through `matrix/begin`, `matrix/frame`, `matrix/clear`, and `matrix/end`, but a remote verification setup may have no usable camera or visual observer. Depending on how the panel is mounted and scanned, the digits may appear rotated, mirrored, or reordered (for example serpentine scanning). Verify the physical panel with the orientation pattern in the LED matrix sample and adjust the grids/packed bytes if your mounting requires it.
+**Physical panel orientation was visually verified on `UNOQ02` hardware.** All four packed frames rendered as expected through `matrix/begin`, `matrix/frame`, `matrix/clear`, and `matrix/end`; digits 1-4 appeared and cleared. Other mounting configurations may appear rotated, mirrored, or reordered (for example serpentine scanning). Verify the physical panel with the orientation pattern in the LED matrix sample and adjust the grids/packed bytes if your mounting requires it.
 
 ## Decoding / verification
 

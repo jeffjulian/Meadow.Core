@@ -64,7 +64,7 @@ The default hold is **5 seconds per channel** (`20` seconds total), matching the
 
 ## Requirements
 
-- An Arduino UNO Q board running Linux on the MPU, an account that can run the sample/deployment tooling, and .NET 8 available.
+- An Arduino UNO Q board running Linux on the MPU, an account that can run the sample/deployment tooling, and a .NET 8 runtime (host .NET or a `-ContainerImage` runtime container).
 - A Grove 4-Channel SPDT Relay connected to the Qwiic connector at `0x11` (or set a different address through configuration).
 - The UNO Q companion sketch deployed and started so the `meadow/unoq/v1` protocol (including `meadow/unoq/v1/info`, `i2c/*`, and `matrix/*`) is registered with `arduino-router`.
   - Source and full deployment/RPC documentation: [`../../companion/ArduinoUnoQMeadowBridge/README.md`](../../companion/ArduinoUnoQMeadowBridge/README.md)
@@ -152,7 +152,7 @@ sudo -u <board-user> env MEADOW_RELAY_I2C_ADDRESS=0x11 MEADOW_RELAY_HOLD_SECONDS
   -SkipSketchDeploy -HoldSeconds 1
 ```
 
-Required parameters: `-Device`, `-RemoteRoot` (a non-root absolute path on the board), and `-ContainerImage` (an image already available on the board). `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, and `-GpioChipPath` are also required unless `-SkipSketchDeploy` is set; supply the paths discovered on your board's installation. `-User` and `-IdentityFile` are optional; when omitted, SSH uses the default target user and key configuration. Optional defaults are relay address `17` (`0x11`), hold `5` seconds per channel, post-flash delay `6` seconds, `-Dotnet dotnet`, and no remote cleanup.
+Required parameters: `-Device`, `-RemoteRoot` (a non-root absolute path on the board), and `-ContainerImage` (an image already available on the board that contains the .NET 8 runtime). `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, and `-GpioChipPath` are also required unless `-SkipSketchDeploy` is set; supply the paths discovered on your board's installation. `-User` and `-IdentityFile` are optional; when omitted, SSH uses the default target user and key configuration. Optional defaults are relay address `17` (`0x11`), hold `5` seconds per channel, post-flash delay `6` seconds, `-ContainerDotnet dotnet`, `-Dotnet dotnet`, and no remote cleanup.
 
 Other options:
 
@@ -162,13 +162,14 @@ Other options:
 - `-HoldSeconds <0.0..3600.0>` sets the per-channel hold duration (default `5` seconds, `20` seconds total).
 - `-SkipSketchDeploy` skips sketch staging/compilation/flashing and only publishes/runs the sample.
 - `-PostFlashDelaySeconds <0..120>` waits after flashing for the MCU sketch and router (default `6`).
+- `-ContainerDotnet <name-or-path>` is the `dotnet` executable name or absolute path inside the runtime container used as the container entrypoint (default `dotnet`).
 - `-CleanRemote` deletes the remote staging directory after a successful run.
 
 What the script does:
 
 1. Runs `dotnet publish -c Release` and copies the entire publish folder to `<remote-root>/relay-matrix`. Deploying the whole folder, including `ArduinoUnoQRelayMatrix.deps.json`, is required: `Meadow.Linux` references `System.Text.Json` 9.0.2 (`System.Text.Json.dll` assembly version `9.0.0.0`), and the .NET host will not probe the app directory for that assembly without the `.deps.json` entry. Copying `System.Text.Json.dll` by itself without the matching `.deps.json` produces `FileNotFoundException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.0'`.
 2. Unless `-SkipSketchDeploy` is set, copies the companion sketch to `<remote-root>/ArduinoUnoQMeadowBridge`, compiles it on the device with `arduino-cli compile --profile default --build-path <remote-root>/sketch-build`, and flashes the resulting `.ino.elf-zsk.bin` with the official `flash_sketch.cfg` via `<openocd>` (using scripts directory `<openocd-dir>`, board config `<openocd-config>`, and debug GPIO access through `<gpio-chip-path>`). The loader is taken from the installed Zephyr core, the sketch is placed at `0x8100000`, and the MCU is resumed. Do not use the board's `arduino-flash.sh` helper, which hardcodes the wrong sketch offset (`0x80F0000`) and can leave the MCU halted on failure.
-3. Runs the sample inside `docker run --privileged --user 0:0` with read-only bind mounts for `/sys/firmware/devicetree/base`, `/var/run/arduino-router.sock`, `/usr/share/dotnet`, `/usr/bin/ip`, the host ARM64 libraries, and the staged app. The root container can open the router socket regardless of host account group membership; no product code or socket permissions are changed.
+3. Runs the sample with `docker run --rm --user 0:0`, mounting `/sys/firmware/devicetree/base` read-only at `/run/meadow/device-tree` with `MEADOW_DEVICETREE_PATH=/run/meadow/device-tree` (Docker masks `/sys/firmware` inside the container, so the platform cannot read `/proc/device-tree` directly there), mounting the staged app read-only at `/app`, and mounting `/var/run/arduino-router.sock`. It sets `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and the relay hold/address environment variables, and uses `-ContainerDotnet` as the entrypoint with `-ContainerImage`. The root container can open the router socket regardless of host account group membership; no product code or socket permissions are changed, and no `--privileged` flag or host .NET/`ip`/ARM64 library mounts are used.
 4. Writes the sample output to `<remote-root>/relay-matrix-run.log` on the device and exits non-zero if the sample fails. The timeout is `max(60, ceil(holdSeconds * 4) + 60)` seconds.
 
 Do not paste only some files from `bin/Release/net8.0` or `dotnet publish` into a deployment directory. Always copy the complete publish output so the runtime config, `.deps.json`, native assets, `Assets/`, and `app.config.yaml` stay together.
@@ -190,7 +191,7 @@ Do not paste only some files from `bin/Release/net8.0` or `dotnet publish` into 
 | 3 | `E0 00 22 00 04 60 00 10 20 02 38 00 00` | 14 |
 | 4 | `80 00 18 80 02 48 00 1F 00 01 20 00 00` | 14 |
 
-- The physical panel orientation has **not** been visually verified on hardware and may appear rotated 180 degrees, mirrored, or affected by panel scan order depending on how the board is mounted. The sample does **not** silently transform the frames. The LED matrix sample's orientation test pattern can be used to check mounting; adjust the 8 x 13 grids/frames if your hardware requires it.
+- The physical panel orientation was visually verified on `UNOQ02` hardware with the orientation test pattern and digit frames (digits 1-4 appeared correctly and cleared). Other mounting configurations may appear rotated 180 degrees, mirrored, or affected by panel scan order depending on how the board is mounted. The sample does **not** silently transform the frames. The LED matrix sample's orientation test pattern can be used to check mounting; adjust the 8 x 13 grids/frames if your hardware requires it.
 - See [`Assets/README.md`](Assets/README.md) for the full grids and generation/packing notes.
 
 ## Hardware verification expectations
@@ -202,7 +203,7 @@ On a working UNO Q setup with the companion sketch running and a Grove 4-Channel
 - A default-timing run logs relay `1` through `4` ON/OFF transitions with matching matrix frames, cleanup logs `All relays turned off during cleanup`, `LED matrix cleared`, and `LED matrix ended`, and exits with `RELAY_MATRIX_EXIT=0`.
 - The publish folder loads cleanly with no missing-assembly or cloud `Method not found` errors; the local `Meadow.*` assemblies resolve alongside the package relay driver.
 
-**Limitations:** the device has no usable camera or human visual observer for remote verification. Bridge RPC success confirms the I2C register transfers and matrix uploads only; physical relay coil clicks/LED indicators, the relay contact outputs, observed matrix brightness/clear appearance, and physical panel orientation must be verified on a physically observed setup. Use the documented pins/addresses and verify the physical board and panel there.
+**Physical verification:** on `UNOQ02`, a human observer confirmed audible relay clicks in sequence 1-4, all relays turning off at the end, matching digits 1-4 appearing on the panel, and the display clearing afterward. Relay contact continuity and indicator LEDs were not separately recorded. Bridge RPC success confirms the I2C register transfers and matrix uploads only; on other setups verify the documented pins/addresses, relay board behavior, and panel orientation on a physically observed setup.
 
 ## Failure behavior
 

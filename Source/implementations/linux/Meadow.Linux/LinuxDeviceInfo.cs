@@ -52,17 +52,45 @@ public class LinuxDeviceInfo : IDeviceInformation
             _ => MeadowPlatform.DesktopLinux
         };
 
-        // unique id is at /var/lib/dbus/machine-id
-        UniqueID = File.ReadAllText("/var/lib/dbus/machine-id").Trim();
-        DeviceName = File.ReadAllText("/etc/hostname").Trim();
+        // On systemd hosts /var/lib/dbus/machine-id is often a symlink to /etc/machine-id,
+        // and minimal containers can omit the dbus path or leave /etc/machine-id empty.
+        UniqueID = ReadTrimmedFile("/var/lib/dbus/machine-id")
+            ?? ReadTrimmedFile("/etc/machine-id")
+            ?? string.Empty;
+        DeviceName = ReadTrimmedFile("/etc/hostname") ?? Environment.MachineName;
 
         GetOsInfo();
         GetCpuInfo();
     }
 
+    private static string? ReadTrimmedFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            var value = File.ReadAllText(path).Trim();
+            return value.Length == 0 ? null : value;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private void GetOsInfo()
     {
-        var content = File.ReadAllText("/etc/os-release");
+        var content = ReadTrimmedFile("/etc/os-release");
+        if (content == null)
+        {
+            _osInfo["PRETTY_NAME"] = "Unknown";
+            _osInfo["VERSION"] = "Unknown";
+            return;
+        }
+
         var lines = content.Split('\n');
         foreach (var line in lines)
         {
@@ -74,32 +102,49 @@ public class LinuxDeviceInfo : IDeviceInformation
                     items[1].Replace("\"", string.Empty).Trim());
             }
         }
+
+        if (!_osInfo.ContainsKey("PRETTY_NAME"))
+        {
+            _osInfo["PRETTY_NAME"] = "Unknown";
+        }
+
+        if (!_osInfo.ContainsKey("VERSION"))
+        {
+            _osInfo["VERSION"] = "Unknown";
+        }
     }
 
     private void GetCpuInfo()
     {
-        using var reader = File.OpenText("/proc/cpuinfo");
-
-        var done = false;
-
-        while (!reader.EndOfStream)
+        try
         {
-            var line = reader.ReadLine();
-            if (line != null)
+            using var reader = File.OpenText("/proc/cpuinfo");
+
+            var done = false;
+
+            while (!reader.EndOfStream)
             {
-                var items = line.Split(':', StringSplitOptions.RemoveEmptyEntries);
-                if (items.Length == 2)
+                var line = reader.ReadLine();
+                if (line != null)
                 {
-                    switch (items[0].Trim())
+                    var items = line.Split(':', StringSplitOptions.RemoveEmptyEntries);
+                    if (items.Length == 2)
                     {
-                        case "model name":
-                            ProcessorType = items[1].Trim();
-                            done = true;
-                            break;
+                        switch (items[0].Trim())
+                        {
+                            case "model name":
+                                ProcessorType = items[1].Trim();
+                                done = true;
+                                break;
+                        }
                     }
                 }
+                if (done) break;
             }
-            if (done) break;
+        }
+        catch
+        {
+            ProcessorType = "Unknown";
         }
     }
 }

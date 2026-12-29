@@ -456,9 +456,9 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
                 <div class="led-wrap">
                     <div class="led-grid led-panel" data-frame="40 00 0c 98 33 fb a6 bb 32 e6 c7 27 20" aria-label="Packed 13-byte logo frame rendered as 104 LED cells"></div>
                     <div class="led-caption">
-                        <strong>Logo preview:</strong> 13 bytes, 45 lit pixels. The physical panel orientation
-                        has not been remotely/visually confirmed; use the corner pattern on a physically observed
-                        board to verify where row 0 / column 0 land.
+                        <strong>Logo preview:</strong> 13 bytes, 45 lit pixels. Physical panel orientation was
+                        verified on <code>UNOQ02</code> with the corner pattern; other mounting configurations can
+                        use the corner pattern to verify where row 0 / column 0 land.
                     </div>
                 </div>
             </section>
@@ -509,6 +509,7 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
                             <tr><td><code>PostFlashDelaySeconds</code></td><td><code>6</code></td></tr>
                             <tr><td><code>RemoteRoot</code></td><td>required</td></tr>
                             <tr><td><code>ContainerImage</code></td><td>required</td></tr>
+                            <tr><td><code>ContainerDotnet</code></td><td><code>dotnet</code></td></tr>
                             <tr><td><code>OpenOcd</code> / <code>OpenOcdDir</code> / <code>OpenOcdConfig</code></td><td>required for full deploy</td></tr>
                             <tr><td><code>GpioChipPath</code></td><td>required for full deploy</td></tr>
                             <tr><td><code>Dotnet</code></td><td><code>dotnet</code></td></tr>
@@ -530,25 +531,26 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
                         <span>docker run · shape used by the script</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
-                    <pre><code>timeout {{TIMEOUT}} docker run --rm --privileged --user 0:0 \
-  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+                    <pre><code>timeout {{TIMEOUT}} docker run --rm --user 0:0 \
+  -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
-  -v /usr/share/dotnet:/usr/share/dotnet:ro \
-  -v /usr/bin/ip:/usr/bin/ip:ro \
-  -v /usr/lib/aarch64-linux-gnu:/hostlib:ro \
   -v &lt;remote-root&gt;/led-matrix:/app:ro \
-  -e DOTNET_ROOT=/usr/share/dotnet \
-  -e DOTNET_ROLL_FORWARD=Major \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
-  -e LD_LIBRARY_PATH=/hostlib \
+  -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
   -e MEADOW_MATRIX_HOLD_SECONDS={{HOLD}} \
-  --entrypoint /usr/share/dotnet/dotnet \
+  --entrypoint {{CONTAINER_DOTNET}} \
   &lt;container-image&gt; \
   /app/ArduinoUnoQLedMatrix.dll</code></pre>
                 </div>
 
                 <p class="small muted">
-                    Timeout is <code>max(60, ceil(holdSeconds) + 60)</code> seconds. Output is captured to
+                    <code>{{CONTAINER_DOTNET}}</code> is <code>-ContainerDotnet</code> (default <code>dotnet</code>).
+                    Docker masks <code>/sys/firmware</code> inside the container, so the host device tree is mounted
+                    at <code>/run/meadow/device-tree</code> and selected with
+                    <code>MEADOW_DEVICETREE_PATH=/run/meadow/device-tree</code>; the default path outside containers
+                    is <code>/proc/device-tree</code>. When <code>-Pattern</code> is not <code>logo</code>, the script also passes
+                    <code>-e MEADOW_MATRIX_TEST_PATTERN={{PATTERN}}</code>. Timeout is
+                    <code>max(60, ceil(holdSeconds) + 60)</code> seconds. Output is captured to
                     <code>&lt;remote-root&gt;/led-matrix-run.log</code> and printed after the container
                     exits. The complete publish folder must include <code>ArduinoUnoQLedMatrix.deps.json</code>
                     alongside <code>System.Text.Json.dll</code>.

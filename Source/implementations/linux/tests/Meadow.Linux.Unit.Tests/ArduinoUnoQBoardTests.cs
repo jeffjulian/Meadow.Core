@@ -1,4 +1,6 @@
 using Meadow;
+using System;
+using System.IO;
 using Xunit;
 
 namespace M4L.Unit.Tests;
@@ -70,5 +72,37 @@ public class ArduinoUnoQBoardTests
         Assert.False(ArduinoUnoQBoard.IsArduinoUnoQ(piCompatible, "Raspberry Pi 4 Model B"));
         Assert.False(ArduinoUnoQBoard.IsArduinoUnoQ(null, null));
         Assert.False(ArduinoUnoQBoard.IsArduinoUnoQ(string.Empty, string.Empty));
+    }
+
+    [Fact]
+    public void Reads_Board_Identity_From_DeviceTree_Path_Override()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "meadow-unoq-board-" + Guid.NewGuid().ToString("N"));
+        var compatible = string.Join("\0", new[] { "arduino,imola", "qcom,qrb2210", "qcom,qcm2290" });
+        var model = "Arduino UnoQ\0";
+        var variable = ArduinoUnoQBoard.DeviceTreePathEnvironmentVariable;
+        var original = Environment.GetEnvironmentVariable(variable);
+
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "compatible"), compatible);
+            File.WriteAllText(Path.Combine(directory, "model"), model);
+
+            lock (typeof(ArduinoUnoQBoard))
+            {
+                Environment.SetEnvironmentVariable(variable, directory);
+
+                Assert.Equal(directory, ArduinoUnoQBoard.DeviceTreeDirectory);
+                Assert.Equal(compatible, ArduinoUnoQBoard.ReadCompatible());
+                Assert.Equal(model, ArduinoUnoQBoard.ReadModel());
+                Assert.True(ArduinoUnoQBoard.IsCurrentBoard());
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

@@ -532,10 +532,11 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code>timeout {{TIMEOUT}} docker run --rm --user 0:0 \
-  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+  -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
   -v &lt;remote-root&gt;/led-matrix:/app:ro \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+  -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
   -e MEADOW_MATRIX_HOLD_SECONDS={{HOLD}} \
   --entrypoint {{CONTAINER_DOTNET}} \
   &lt;container-image&gt; \
@@ -544,7 +545,10 @@ led(i) = ((frame[byteIndex] >> bitInByte) &amp; 1) != 0</code></pre>
 
                 <p class="small muted">
                     <code>{{CONTAINER_DOTNET}}</code> is <code>-ContainerDotnet</code> (default <code>dotnet</code>).
-                    When <code>-Pattern</code> is not <code>logo</code>, the script also passes
+                    Docker masks <code>/sys/firmware</code> inside the container, so the host device tree is mounted
+                    at <code>/run/meadow/device-tree</code> and selected with
+                    <code>MEADOW_DEVICETREE_PATH=/run/meadow/device-tree</code>; the default path outside containers
+                    is <code>/proc/device-tree</code>. When <code>-Pattern</code> is not <code>logo</code>, the script also passes
                     <code>-e MEADOW_MATRIX_TEST_PATTERN={{PATTERN}}</code>. Timeout is
                     <code>max(60, ceil(holdSeconds) + 60)</code> seconds. Output is captured to
                     <code>&lt;remote-root&gt;/led-matrix-run.log</code> and printed after the container

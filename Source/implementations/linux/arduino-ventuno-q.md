@@ -7,14 +7,50 @@ and the V1 implementation/support state. Facts below are from an actual board.
 The V1 platform, `meadow/ventunoq/v1` companion sketch/wrapper, diagnostics, LED
 matrix and relay+matrix samples, deploy scripts, and mock-transport tests are
 implemented. As of 2026-12-28, `Meadow.Linux` and all three VENTUNO Q sample
-projects build with `-warnaserror`, and the Linux unit suite reports 319 passed /
-0 failed / 0 skipped. Those are build and mock-test results only: live companion
-compile/flash/router/Bridge/RPC behavior, deployment, and physical/visual checks
-remain open hardware-verification blockers listed below. V2 work remains planned
-in [`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md) under the separate
-`meadow/ventunoq/v1` protocol namespace; nothing in the implemented support
-matrix should be read as live hardware verification beyond the cited VENT-001
-discovery facts.
+projects build with `-warnaserror`, and the Linux unit suite reports 320 passed /
+0 failed / 0 skipped.
+
+Live hardware evidence recorded on 2026-12-28:
+
+- The full LED matrix sample deployment flow was verified end-to-end: publishing/
+  staging, companion compilation with `--profile default`, OpenOCD flashing via
+  `flash_sketch.cfg`, Bridge probe of `meadow/ventunoq/v1/info`, companion
+  availability, and matrix `begin`/`frame`/`clear`/`end` RPCs for logo and
+  corner/orientation frames, exiting with `LED_MATRIX_EXIT=0`. The root-container
+  runtime path was verified with a runtime-only .NET 8 container image and the
+  `/run/meadow/device-tree` mount plus `MEADOW_DEVICETREE_PATH` override.
+- The diagnostics sample completed on hardware (`Diagnostics complete.`): board
+  model/OS/compatible, capabilities, 40 exposed pins, Bridge `Available` with
+  protocol `meadow/ventunoq/v1` and companion available, all 12 Linux LED
+  toggles/readbacks, all unsupported-path guards as PASS, and the Bridge surface
+  metadata/guard checks as PASS.
+- A live parity harness exercised all 16 companion methods plus router/protocol
+  error paths. The only failures were the three relay I2C calls on Qwiic bus `1`
+  at address `0x11` (`i2c/read`, `i2c/write`, `i2c/exchange`), each returning
+  application error `1005`. An address scan across buses `1`, `0`, and `2`
+  configured each bus but found zero ACK addresses. The relay sample run reached
+  Bridge `Available` and loaded all four digit frames, then failed initializing
+  the Grove relay at `0x11` with `i2c/write` error `1005`; it is **not** a
+  successful relay cycling run.
+- Live router/protocol behavior was verified: missing method code `2`, malformed
+  RPC call `0xFD` (253), a 300-byte request rejected by the router with code `6`
+  (`message size exceeds the limit`), and `meadow/ventunoq/v1/info` still
+  succeeding afterward. The sketch-side 256-byte request buffer and 64-byte
+  SPI/I2C limits were also exercised.
+- MCU flash/reset recovery was verified through OpenOCD `flash_sketch.cfg` with
+  the installed loader/sketch image (`shutdown command invoked`), after which
+  `--info` returned `protocol=meadow/ventunoq/v1`.
+
+The remaining hardware-verification blockers are the Qwiic/relay I2C device path
+(no ACK at `0x11` on bus `1`; verify physical relay connection/power/cable/address
+and Qwiic connector/pull-ups), successful I2C device transfers, SPI loopback/
+electrical checks, ADC/PWM electrical calibration, timeout/disconnect live
+behavior, the Arduino App Lab/IDE-managed deployment flow, physical/visual
+matrix/relay/RGB observations, and V2 features. V2 work remains planned in
+[`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md) under the separate
+`meadow/ventunoq/v1` protocol namespace. Unless explicitly noted, implemented
+rows in the support matrix are mock-tested and not yet live-verified beyond the
+cited VENT-001 facts and the live evidence above.
 
 ## Scope and ownership model
 
@@ -41,7 +77,7 @@ an STM32H5F5 MCU running Arduino Core/Zephyr.
 | Device-tree model | `Qualcomm Technologies, Inc. Monaco Monza addons` (NUL-terminated) |
 | Device-tree compatible | `arduino,monza`, `qcom,monaco-monza`, `qcom,qcs8300` |
 | Board-identifying token | `arduino,monza` (UNO Q's `arduino,imola` does not match VENTUNO Q) |
-| OS | Ubuntu 24.04.4 LTS (Noble), `aarch64` |
+| OS | Ubuntu 24.04.5 LTS (Noble Numbat), `aarch64` |
 | Kernel | `6.8.0-1080-qcom` |
 | Default board user | uid/gid `1000` (`arduino`); groups include `dialout` (20), `audio` (29), `video` (44), `bluetooth` (108), `netdev` (111), `docker` (126), `gpiod` (985), `render` (993), `input` (996); **not** `arduino-router` (127) |
 | Elevation | `sudo -n` requires a password |
@@ -81,8 +117,9 @@ Installed libraries: `Arduino_RouterBridge 0.4.4`, `Arduino_RPClite 0.3.1`
 plus transitive `ArxContainer 0.7.0`, `ArxTypeTraits 0.3.2`, and `DebugLog 0.8.4`.
 The VENTUNO Q companion requires `Arduino_RPClite >= 0.4.0` (the installed
 0.3.1 lacks `RpcResponseWrapper<T>` and will not compile the sketch);
-`sketch.yaml` pins `Arduino_RPClite 0.4.0`. On-device companion compilation and
-flashing remain unverified hardware-verification items.
+`sketch.yaml` pins `Arduino_RPClite 0.4.0`. On-device companion compilation with
+`arduino-cli compile --profile default` and flashing through `flash_sketch.cfg`
+via OpenOCD were verified live on 2026-12-28.
 
 ### 3. Arduino Router, socket, and serial
 
@@ -109,9 +146,13 @@ flashing remain unverified hardware-verification items.
 - `arduino-router-serial.service` proxies `/dev/ttyGS0` via `socat` to
   `tcp:127.0.0.1:7500`.
 - Router protocol framing matches UNO Q (MessagePack-RPC request/response/
-  notification arrays). Live router error codes and the effective Bridge
-  request-size limit remain **unverified**; the UNO Q 256-byte request / 64-byte
-  SPI/I2C chunk caps are the working baseline until confirmed.
+  notification arrays). Live router behavior was verified on 2026-12-28: an
+  unknown method returns router code `2`; a malformed call returns RPClite
+  `0xFD` (253); a 300-byte request is rejected by the router with code `6`
+  (`message size exceeds the limit`), and a subsequent `info` call still
+  succeeds. The sketch's 256-byte request buffer and 64-byte SPI/I2C chunk caps
+  were exercised live (a raw 65-byte SPI transfer is rejected with `1002`; the
+  .NET wrapper chunks 65 bytes successfully).
 
 ### 4. Flashing and OpenOCD
 
@@ -181,6 +222,17 @@ All are `zephyr,deferred-init` in the overlay. Qwiic relay parity expects bus
 `1` at address `0x11`. The previous UNO Q assumption that Qwiic uses `I2C4` does
 not apply to VENTUNO Q.
 
+Live I2C behavior on 2026-12-28: `i2c/configure` succeeded for buses `0`, `1`,
+and `2` and rejected bus `3` with `1007`; a write to unconfigured bus `0`
+returned `1005`. However, every transfer to the relay at `0x11` on Qwiic bus `1`
+returned `1005` (`i2c/read`: read failed/returned fewer bytes; `i2c/write`:
+write failed; `i2c/exchange`: exchange write failed), and a 1..127 address scan
+on buses `1`, `0`, and `2` configured each bus but found **zero ACK addresses**.
+The `i2c3` pinctrl entries (`i2c3_scl_pa8`, `i2c3_sda_pc9`) are pull-up
+open-drain in the generated device tree. The physical relay connection/power/
+cable/address and Qwiic connector/pull-ups remain open; do not treat relay I2C
+functionality as verified.
+
 #### 5.3 ADC and DAC
 
 - `adc1` channels 18/19 on `PA4`/`PA5` (`A0`/`A1`), `adc3` channels 6–9 on
@@ -189,8 +241,10 @@ not apply to VENTUNO Q.
 - `dac1` channels 1/2 are 12-bit on `PA4`/`PA5`.
 - `analog-switch-gpios = <&gpioi 8 GPIO_ACTIVE_HIGH>`.
 - VENTUNO Q ADC raw range is expected to be `0..4095`; do not reuse UNO Q's
-  14-bit scaling. Exact Zephyr core DAC behavior and ADC/DAC sharing on
-  `A0`/`A1` are still **unverified** (VENT-101).
+  14-bit scaling. Live `analog/read` calls on 2026-12-28 returned raw 12-bit
+  values in range for `A0`..`A5` (logical pins `14`..`19`). Electrical voltage
+  accuracy/reference behavior and ADC/DAC sharing on `A0`/`A1` are still
+  **unverified** (VENT-101).
 
 #### 5.4 MCU UART
 
@@ -212,7 +266,10 @@ and `D11` as PWM-capable, but the overlay has no `D10` PWM channel and instead
 maps `PC6`/`PG2`, which also appear among the 4 MCU RGB LED pins. The final
 header PWM pin set and LED/PWM pin-mux conflict must be resolved by compiling
 and observing behavior before implementation. Keep 8-bit duty as the working
-baseline, but verify frequency/duty resolution on hardware.
+baseline, but verify frequency/duty resolution on hardware. Live on
+2026-12-28, `pwm/write` accepted `D3` duties `128`, `255`, and `0`, and rejected
+`D4` and `D10` with `1003`; oscilloscope/electrical frequency and duty
+observation remains open.
 
 #### 5.6 MCU RGB LEDs
 
@@ -236,9 +293,10 @@ baseline, but verify frequency/duty resolution on hardware.
   `matrixGrayscaleWrite`, and `matrixWrite`. `loadFrame` accepts `uint32_t[4]`
   with a bit-reversing path; `loadPixelsToBuffer` has known packing/OOB/partial
   line concerns.
-- Frame packing, protocol frame length, orientation, grayscale response,
-  brightness, and clear behavior require hardware/visual verification before
-  claiming parity (VENT-006, VENT-104).
+- The 13-byte frame length and `begin`/`frame`/`clear`/`end` RPCs were verified
+  live for the logo and corner/orientation frames (RPC success and clean
+  `clear`/`end`). Physical panel orientation, grayscale response, brightness,
+  and clear appearance still require visual verification (VENT-006, VENT-104).
 
 #### 5.8 MCU CAN controllers
 
@@ -344,43 +402,44 @@ enforced once mapped (VENT-106).
 ## Implemented V1 capability and support matrix
 
 **Status key:** **mock-tested** means implemented, build-verified with
-warnings as errors, and covered by unit/mock-transport tests; **hardware-open**
-means live behavior or physical/electrical verification on a VENTUNO Q is still
-pending. No V1 item below is claimed as hardware-verified merely because mock
-tests pass.
+warnings as errors, and covered by unit/mock-transport tests; **live-verified**
+means the operation completed end-to-end on an actual board with sanitized
+evidence; **hardware-open** means live behavior or physical/electrical
+verification on a VENTUNO Q is still pending or incomplete. No V1 item below is
+claimed as hardware-verified merely because mock tests pass.
 
 ### Platform identity and Linux MPU surface
 
 | Surface | V1 state | Notes |
 | --- | --- | --- |
-| Board detection | mock-tested | `ArduinoVentunoQBoard` requires the exact case-insensitive `arduino,monza` compatible token when `compatible` is present/non-empty; a present compatible string is authoritative and `arduino,imola` is rejected. Only when compatible is absent/empty may model fallback match `Arduino Ventuno Q`, `Ventuno Q`, or `Monaco Monza`. |
-| Device info / platform selection | mock-tested | `ArduinoVentunoQDeviceInfo` reports `MeadowPlatform.EmbeddedLinux` and model `Arduino Ventuno Q`; `MeadowOS` has a distinct `Meadow.ArduinoVentunoQ` case, leaving UNO Q selection unchanged. |
-| `Device.Capabilities` | mock-tested | Reports Linux MPU path only: `AnalogCapabilities(false, null)`, `NetworkCapabilities(hasWifi: true, hasEthernet: true)`, `StorageCapabilities(true)`. Bluetooth and MCU capabilities are not claimed here. |
-| Linux onboard RGB LEDs | mock-tested | 12 pins `Pins.Led1Red`–`Pins.Led4Blue` mapped to `pca963x:red`, `green`, `blue` and `_1`..`_3`, each `max_brightness=255`. `LedOutputPort.State = true` writes `255`, `false` writes `0`, and writing `false` while a non-`none` kernel trigger is active throws `InvalidOperationException`. |
-| Linux path guards | mock-tested | General Linux GPIO, interrupts, bi-directional ports, counters, and signal analyzers are rejected; local Linux I2C/SPI overloads are rejected before opening `/dev`; analog/PWM on LED pins are rejected. Direct serial creation for `/dev/ttySTM0` throws `PlatformNotSupportedException`, and serial discovery filters the resolved reserved node. |
+| Board detection | mock-tested; live-verified | `ArduinoVentunoQBoard` requires the exact case-insensitive `arduino,monza` compatible token when `compatible` is present/non-empty; a present compatible string is authoritative and `arduino,imola` is rejected. Only when compatible is absent/empty may model fallback match `Arduino Ventuno Q`, `Ventuno Q`, or `Monaco Monza`. Diagnostics reported `Model: Arduino Ventuno Q` and compatible `arduino,monza qcom,monaco-monza qcom,qcs8300`. |
+| Device info / platform selection | mock-tested; live-verified | `ArduinoVentunoQDeviceInfo` reports `MeadowPlatform.EmbeddedLinux` and model `Arduino Ventuno Q`; `MeadowOS` has a distinct `Meadow.ArduinoVentunoQ` case, leaving UNO Q selection unchanged. Diagnostics logged model, OS `24.04.5 LTS (Noble Numbat)`, `Platform: EmbeddedLinux`, capabilities, and pin count. |
+| `Device.Capabilities` | mock-tested; live-verified | Reports Linux MPU path only: `AnalogCapabilities(false, null)`, `NetworkCapabilities(hasWifi: true, hasEthernet: true)`, `StorageCapabilities(true)`. Bluetooth and MCU capabilities are not claimed here. Diagnostics reported `Wi-Fi=True, Ethernet=True, Analog=False, Storage=True`. |
+| Linux onboard RGB LEDs | mock-tested; live-verified (physical appearance open) | 12 pins `Pins.Led1Red`–`Pins.Led4Blue` mapped to `pca963x:red`, `green`, `blue` and `_1`..`_3`, each `max_brightness=255`. `LedOutputPort.State = true` writes `255`, `false` writes `0`, and writing `false` while a non-`none` kernel trigger is active throws `InvalidOperationException`. Diagnostics logged all 12 channels and toggled true/false with state readback; physical LED appearance is still a visual check. |
+| Linux path guards | mock-tested; live-verified | General Linux GPIO, interrupts, bi-directional ports, counters, and signal analyzers are rejected; local Linux I2C/SPI overloads are rejected before opening `/dev`; analog/PWM on LED pins are rejected. Direct serial creation for `/dev/ttySTM0` throws `PlatformNotSupportedException`, and serial discovery filters the resolved reserved node. Diagnostics reported all unsupported-path checks as PASS, including the reserved `/dev/ttySTM0` rejection. |
 | Internal Linux buses | reserved | `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` are `root:root 0600`; there is no host `/dev/spidev*`; they are not exposed as Arduino headers or Qwiic. No Linux HAT GPIO, user button, or CAN-FD API is implemented in V1 (V2 tasks). |
-| Wire vs SPI controller mapping | verified + mock-tested | `Wire` = `i2c4` (D20 SCL/D21 SDA), `Wire1` = `i2c3` Qwiic, `Wire2` = `i2c2`; header `SPI` = `spi2` bus 0 (D10–D13). `SPI1`/`spi3` is not exposed in V1. |
+| Wire vs SPI controller mapping | verified + mock-tested | `Wire` = `i2c4` (D20 SCL/D21 SDA), `Wire1` = `i2c3` Qwiic, `Wire2` = `i2c2`; header `SPI` = `spi2` bus 0 (D10–D13). `SPI1`/`spi3` is not exposed in V1. Live `i2c/configure` accepted buses 0-2 and rejected bus 3 (`1007`); live `spi/configure` accepted bus 0 and rejected bus 1 (`1007`). |
 
 ### Bridge availability and pinout
 
 | Surface | V1 state | Notes |
 | --- | --- | --- |
-| Bridge status/probe | mock-tested; hardware-open | `ArduinoVentunoQBridgeStatus` reports `NotInitialized`, `Unavailable`, or `Available`, socket path, protocol version, and unavailable reason. `TryInitializeBridge()` probes `meadow/ventunoq/v1/info` with a 2 s timeout, publishes an atomic snapshot, and never falls back for expected failures. |
-| Pin exposure | mock-tested; hardware-open | Twelve LED pins are always available. Logical header pins `D0`–`D21` and `A0`–`A5` (aliases of logical pins `14`–`19`) appear only while Bridge is available, giving 40 pins total (`12` LED + `22` digital + `6` analog). Missing header pin lookup throws `KeyNotFoundException` with the Bridge reason. |
-| Companion wrapper | mock-tested; hardware-open | `BridgeCompanion` exposes `ArduinoVentunoQCompanion` with protocol `meadow/ventunoq/v1`, local validation, chunked SPI/I2C transfers, and bridge exception propagation. |
+| Bridge status/probe | mock-tested; live-verified | `ArduinoVentunoQBridgeStatus` reports `NotInitialized`, `Unavailable`, or `Available`, socket path, protocol version, and unavailable reason. `TryInitializeBridge()` probes `meadow/ventunoq/v1/info` with a 2 s timeout, publishes an atomic snapshot, and never falls back for expected failures. Live diagnostics, LED matrix, relay sample, and harness runs reported `Bridge state: Available`, socket `/var/run/arduino-router.sock`, protocol `meadow/ventunoq/v1`, and companion available. |
+| Pin exposure | mock-tested; live-verified | Twelve LED pins are always available. Logical header pins `D0`-`D21` and `A0`-`A5` (aliases of logical pins `14`-`19`) appear only while Bridge is available, giving 40 pins total (`12` LED + `22` digital + `6` analog). Missing header pin lookup throws `KeyNotFoundException` with the Bridge reason. Diagnostics reported 40 pins and PASS for `GetPin` D13/A0/D3/D10 metadata and Bridge pin guard checks; the unavailable-Bridge exposure path is mock-tested. |
+| Companion wrapper | mock-tested; all 16 methods exercised live; successful device I2C transfer hardware-open | `BridgeCompanion` exposes `ArduinoVentunoQCompanion` with protocol `meadow/ventunoq/v1`, local validation, chunked SPI/I2C transfers, and bridge exception propagation. Live `info`, `digital/configure|write|read`, `analog/read`, `pwm/write`, `spi/configure|transfer`, `i2c/configure`, `matrix/begin|frame|clear|end`, and I2C validation/error paths succeeded; `i2c/read|write|exchange` to relay `0x11` returned `1005`, so successful I2C device transfer/relay operation remains hardware-open. |
 
 ### MCU Bridge-backed surface (`meadow/ventunoq/v1`)
 
 | Surface | V1 state | Notes |
 | --- | --- | --- |
-| Digital I/O `D0`–`D21` | mock-tested; hardware-open | Output is push-pull only; input supports disabled/pull-up/pull-down resistor modes; interrupts, bi-directional ports, counters, and signal analyzers are rejected. |
-| ADC `A0`–`A5` | mock-tested; hardware-open | Logical pins `14`–`19`, 12-bit resolution, raw `0..4095`; live analog reading/scaling and reference behavior await hardware verification. DAC is V2. |
-| PWM | mock-tested; hardware-open | Verified overlay header set `D3`, `D5`, `D6`, `D9`, `D11` at fixed 500 Hz, 8-bit duty `0..255`. `D10` is rejected explicitly until the official pin-table/overlay (`PC6`/`PG2` LED-pin) discrepancy is reconciled; non-PWM pins are rejected before RPC. |
-| SPI | mock-tested; hardware-open | Bus `0` only (`SPI`/`spi2`; D10 SS, D11 MOSI, D12 MISO, D13 SCK), modes `0..3`, positive speed, 64-byte chunking; `SPI1` is not exposed. |
-| I2C | mock-tested; hardware-open | Buses `0` (`Wire`/header), `1` (`Wire1`/Qwiic), `2` (`Wire2`); 7-bit addresses, Standard/Fast/FastPlus validation, 64-byte chunked write/read/exchange. |
-| LED matrix 8×13 | mock-tested; hardware-open | 13-byte row-major LSB-first frame (`i = row * 13 + col`), direct `matrixWrite`, begun-state validation in sketch and wrapper for begin/frame/clear/end. Core grayscale helpers are not exposed in V1; packing/orientation/brightness/clear remain physical hardware checks (VENT-104). |
-| Failure behavior | mock-tested | Router missing-method code `2`, timeout, disconnect, protocol mismatch, and application errors `1001`–`1009` propagate as bridge exceptions; no local gpiod/spidev/I2C fallback. Live router error codes and request-size limits remain **unverified** hardware items. |
-| Reserved router serial | verified + mock-tested | `/dev/ttySTM0` (udev symlink to `/dev/ttyACM0`) is owned by `arduino-router`; it is excluded from generic serial discovery and rejected on direct open. |
+| Digital I/O `D0`–`D21` | mock-tested; live-verified | Output is push-pull only; input supports disabled/pull-up/pull-down resistor modes; interrupts, bi-directional ports, counters, and signal analyzers are rejected. Live checks: D13 output HIGH/LOW with readback, D2 pull-up/pull-down reads, invalid pin `1001`, invalid mode `1002`. |
+| ADC `A0`–`A5` | mock-tested; raw reads live-verified; electrical calibration open | Logical pins `14`–`19`, 12-bit resolution, raw `0..4095`; live `analog/read` returned raw in-range values for all six channels. Electrical voltage accuracy/reference and DAC sharing await hardware verification. DAC is V2. |
+| PWM | mock-tested; RPC live-verified; electrical output open | Verified overlay header set `D3`, `D5`, `D6`, `D9`, `D11` at fixed 500 Hz, 8-bit duty `0..255`. `D10` is rejected explicitly until the official pin-table/overlay (`PC6`/`PG2` LED-pin) discrepancy is reconciled; non-PWM pins are rejected before RPC. Live `D3` duty `128`/`255`/`0` accepted; `D4`/`D10` rejected with `1003`. Oscilloscope-level frequency/duty checks remain open. |
+| SPI | mock-tested; RPC path live-verified; loopback/external check open | Bus `0` only (`SPI`/`spi2`; D10 SS, D11 MOSI, D12 MISO, D13 SCK), modes `0..3`, positive speed, 64-byte chunking; `SPI1` is not exposed. Live: unconfigured transfer `1004`, bus `1` configure `1007`, bus `0` configure, empty/4-byte/65-byte chunked transfers, raw 65-byte transfer rejected `1002`. Loopback/external protocol verification remains open. |
+| I2C | mock-tested; configure/validation live-verified; device transfer hardware-open | Buses `0` (`Wire`/header), `1` (`Wire1`/Qwiic), `2` (`Wire2`); 7-bit addresses, Standard/Fast/FastPlus validation, 64-byte chunked write/read/exchange. Live: bus 3 configure `1007`, unconfigured bus 0 write `1005`, bus 1 configure at 100 kHz; relay `0x11` read/write/exchange returned `1005` and a 1..127 scan on buses 1/0/2 found zero ACK addresses. |
+| LED matrix 8×13 | mock-tested; RPC path live-verified; physical visual check open | 13-byte row-major LSB-first frame (`i = row * 13 + col`), direct `matrixWrite`, begun-state validation in sketch and wrapper for begin/frame/clear/end. Live `begin`/`frame`/`clear`/`end` succeeded for the logo and corner/orientation frames and the sample exited 0; frame-before-begin returned `1006`. Core grayscale helpers are not exposed in V1; physical orientation/brightness/grayscale/clear appearance remain visual checks (VENT-104). |
+| Failure behavior | mock-tested; live router/app error paths verified; timeout/disconnect live open | Router missing-method code `2`, timeout, disconnect, protocol mismatch, and application errors `1001`–`1009` propagate as bridge exceptions; no local gpiod/spidev/I2C fallback. Live observed: invalid pin `1001`, invalid mode/address/oversized raw transfer `1002`, non-PWM `1003`, unconfigured SPI `1004`, I2C errors `1005`, matrix state `1006`, unsupported bus `1007`, RPClite malformed call `0xFD` (253), and 300-byte request rejected by router code `6` (`message size exceeds the limit`) with `info` succeeding afterward. Live timeout/disconnect, `1008`, and `1009` paths remain open. |
+| Reserved router serial | verified + mock-tested | `/dev/ttySTM0` (udev symlink to `/dev/ttyACM0`) is owned by `arduino-router`; it is excluded from generic serial discovery and rejected on direct open. Diagnostics reported the reserved `ttySTM0` rejection as PASS. |
 
 ### Companion, samples, and deployment
 
@@ -388,36 +447,73 @@ tests pass.
   contains `ArduinoVentunoQMeadowBridge.ino`, `MeadowBridgeSupport.h`,
   `sketch.yaml` (FQBN `arduino:zephyr:ventunoq`, core 1.1.0, RPClite 0.4.0), and
   protocol/error documentation. It registers 16 methods under
-  `meadow/ventunoq/v1`; actual on-device compile, flash, and live `info`/RPC
-  probes remain **hardware-open**.
+  `meadow/ventunoq/v1`. On-device compile with `--profile default`, flash with
+  `flash_sketch.cfg`, `info`, `digital/*`, `analog/read`, `pwm/write`, `spi/*`,
+  `i2c/configure`, `matrix/*`, and live router/application error paths were
+  verified on hardware on 2026-12-28. Successful I2C device transfer remains
+  **hardware-open**: relay `0x11` on bus `1` returned `1005` and the bus scan
+  found zero ACK addresses.
 - **Companion wrapper:** `Meadow.Linux/Bridge/ArduinoVentunoQCompanion.cs`.
 - **Diagnostics:** [`samples/ArduinoVentunoQDiagnostics/`](samples/ArduinoVentunoQDiagnostics/)
   (builds with `-warnaserror`; no separate README/deploy script, matching UNO Q
-  diagnostics layout). On-hardware diagnostics output remains pending.
+  diagnostics layout). On-hardware diagnostics completed with
+  `Diagnostics complete.`: board identity/OS/capabilities, 40 pins, Bridge
+  `Available` with companion available, all 12 Linux LED toggles/readbacks, all
+  unsupported-path checks PASS, and all Bridge surface metadata/guard checks
+  PASS. Container warnings about missing `nmcli`/`ip`/`lsb_release`, the missing
+  Meadow daemon, and `ip` fallback were non-fatal.
 - **LED matrix sample:** [`samples/ArduinoVentunoQLedMatrix/`](samples/ArduinoVentunoQLedMatrix/README.md)
   and its `howto/` guide; deploy script `deploy-ventunoq-led-matrix.ps1`.
+  Full deploy (including companion compile/flash) and app-only runs were
+  verified live with logo and corner/orientation patterns (`LED_MATRIX_EXIT=0`);
+  physical matrix orientation/brightness/clear observation remains open.
 - **Relay + matrix sample:** [`samples/ArduinoVentunoQRelayMatrix/`](samples/ArduinoVentunoQRelayMatrix/README.md)
   and its `howto/` guide; deploy script `deploy-ventunoq-relay-matrix.ps1`.
   Preserves Qwiic bus `1`, `0x11` relay address, hold-5 s parity, local
   `Meadow.* 1.0.0.0` + `4-ChannelSpdtRelay.dll 2.5.0.0` pairing, firmware
-  logging, and cleanup; physical relay/visual checks remain **hardware-open**.
+  logging, and cleanup; the shared deploy/companion path is live-verified, but
+  the relay sample's live run failed initializing the relay at `0x11` with
+  `i2c/write` application error `1005` after Bridge `Available` and all four
+  digit frames loaded. It is **not** a successful relay cycling run. I2C bus `1`
+  at `0x11` should be checked physically (connection, power, cable, address,
+  Qwiic connector, pull-ups); the relay cycle and physical relay/visual checks
+  remain **hardware-open**.
 - **Deploy scripts:** require `-Device`, `-RemoteRoot`, and `-ContainerImage`;
   accept optional `-User`, `-IdentityFile`, `-ContainerDotnet` (default
   `dotnet`, validated by `Assert-SingleQuoteSafe`), and `-Dotnet`; require
   `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, and `-GpioChipPath` unless
-  `-SkipSketchDeploy`. The run step is `docker run --rm --user 0:0` with only
-  `/sys/firmware/devicetree/base` (ro), `/var/run/arduino-router.sock`, and the
-  staged app at `/app` (ro), plus `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and
-  sample environment variables; `--entrypoint` is `-ContainerDotnet` and the
-  image is `-ContainerImage`. No `--privileged` flag or host `.NET`/`ip`/ARM64
-  library mounts are used. Sketch flashing invokes the installed
-  `flash_sketch.cfg` directly with the verified variant/FQBN; the duplicate
-  `boards.txt` upload address and effective `remoteocd` offset remain
-  **hardware-open**.
+  `-SkipSketchDeploy`. The run step is `docker run --rm --user 0:0` with the
+  host `/sys/firmware/devicetree/base` mounted read-only at
+  `/run/meadow/device-tree` and `MEADOW_DEVICETREE_PATH=/run/meadow/device-tree`,
+  `/var/run/arduino-router.sock`, and the staged app at `/app` (ro), plus
+  `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and sample environment variables;
+  `--entrypoint` is `-ContainerDotnet` and the image is `-ContainerImage`. No
+  `--privileged` flag or host `.NET`/`ip`/ARM64 library mounts are used. Sketch
+  flashing invokes the installed `flash_sketch.cfg` directly with the verified
+  variant/FQBN; the direct flash flow was verified live, and the same OpenOCD
+  `flash_sketch.cfg` flash/reset recovered an unresponsive MCU/companion
+  (`shutdown command invoked`) with a following `--info` returning
+  `protocol=meadow/ventunoq/v1`. The duplicate `boards.txt` upload address and
+  effective `remoteocd` offset remain **hardware-open**.
+- **Container runtime notes:** Docker masks `/sys/firmware` inside the
+  container, so `/proc/device-tree` exists as a symlink but its target is not
+  visible; the `/run/meadow/device-tree` mount with `MEADOW_DEVICETREE_PATH`
+  is required for board detection. Minimal runtime containers may lack
+  `/var/lib/dbus/machine-id` or have an empty `/etc/machine-id` (handled by
+  fallback to `/etc/machine-id`, `/etc/hostname`, `/etc/os-release`, and
+  `/proc/cpuinfo` with safe defaults), and may lack `nmcli`/`ip` (handled with
+  a warning and an empty network-adapter collection instead of failing
+  startup). Missing `lsb_release` produces a harmless shell message during OS
+  info collection. The live diagnostics container output confirmed these
+  non-fatal warnings (`nmcli`/`ip` unavailable, `lsb_release` missing, Meadow
+  daemon connection refused) while still reporting the correct board identity,
+  pin count, Bridge state, and diagnostics completion.
 - **.NET runtime assumption:** host `.NET` and the stock App Lab Python image
-  lack .NET; deployment requires an approved runtime container/image providing
-  the .NET 8 runtime passed with `-ContainerImage`/`-ContainerDotnet`. That
-  runtime path is not yet verified on hardware.
+  lack .NET; host/stock App Lab `.NET` availability remains unresolved, so
+  deployment requires an approved runtime container/image providing the .NET 8
+  runtime passed with `-ContainerImage`/`-ContainerDotnet`. A runtime-only .NET 8
+  container image was verified live with the LED matrix sample in the root
+  container with the router socket and device-tree mounts.
 
 ## Voltage-domain caveat
 
@@ -429,19 +525,25 @@ confirmed against official documentation or measurement.
 
 ## Open VENT-001/implementation blockers
 
-1. Compile and flash the implemented VENTUNO Q companion sketch
-   (`ArduinoVentunoQMeadowBridge`) for `arduino:zephyr:ventunoq` through the
-   supported App Lab/OpenOCD flow, and verify it is reachable over
-   `/var/run/arduino-router.sock` (including live `meadow/ventunoq/v1/info`,
-   all 16 parity RPC methods, and live router error codes).
+1. Companion compile/flash through the direct `flash_sketch.cfg`/OpenOCD flow,
+   live `meadow/ventunoq/v1/info`, all 16 companion methods through success or
+   error paths, live router/application error codes, and the request-size limit
+   are verified live. Still resolve the successful I2C device transfer/relay
+   path: relay `0x11` on Qwiic bus `1` returns `1005` and a 1..127 scan on buses
+   `1`/`0`/`2` finds zero ACK addresses; verify physical relay connection,
+   power, cable, address, Qwiic connector, and pull-ups, then rerun the relay
+   sample before claiming relay parity.
 2. Resolve the effective `remoteocd`/OpenOCD flash address and duplicate
-   `boards.txt` entries.
-3. Confirm Bridge request-size limit and live router error-code behavior.
-4. Verify the deployment/runtime path: neither the host nor the stock App Lab
-   Python container includes .NET, so the deploy scripts rely on a supplied
-   runtime image (`-ContainerImage`/`-ContainerDotnet`) run as a root container
-   with the router socket mounted. Confirm the actual image and live run on
-   hardware without weakening socket permissions.
+   `boards.txt` entries (the direct `flash_sketch.cfg` flow at `0x8100000` is
+   live-verified and was used for MCU reset/recovery).
+3. Complete the live verification still open for SPI loopback/external checks,
+   ADC/PWM electrical calibration, and timeout/disconnect/`1008`/`1009` error
+   paths.
+4. Verify the Arduino App Lab/IDE-managed deployment flow. The root-container
+   runtime path is verified live with a runtime-only .NET 8 container image and
+   the router socket/device-tree mounts for the LED matrix, relay (up to the
+   `1005` I2C failure), diagnostics, and harness; host `.NET` and stock App Lab
+   Python image `.NET` availability remain unresolved.
 5. Resolve the VENTUNO Q PWM header pin set and `D10`/`PC6`/`PG2` LED-pin
    conflicts.
 6. Confirm Linux user-button mapping/polarity (line 79 vs sleep-button line 69).

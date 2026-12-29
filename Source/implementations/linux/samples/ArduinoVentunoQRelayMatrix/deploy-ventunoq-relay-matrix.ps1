@@ -286,10 +286,11 @@ Write-Step "Running relay matrix sample on $Device" "Container output is capture
 $runScript = @'
 set +e
 timeout {{TIMEOUT_SECONDS}} docker run --rm --user 0:0 \
-  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+  -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
   -v '{{APP_REMOTE}}':/app:ro \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+  -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
   -e MEADOW_RELAY_HOLD_SECONDS={{HOLD_SECONDS}} \
   -e MEADOW_RELAY_I2C_ADDRESS={{RELAY_ADDRESS}} \
   --entrypoint '{{CONTAINER_DOTNET}}' \

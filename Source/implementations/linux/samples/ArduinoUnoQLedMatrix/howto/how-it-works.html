@@ -88,6 +88,10 @@
                     <code>/proc/device-tree/compatible</code> and requiring the token <code>arduino,imola</code>.
                     If that value is absent or empty, it falls back to checking <code>/proc/device-tree/model</code>
                     for <code>Arduino Uno Q</code> or <code>Arduino UnoQ</code>. Other hardware is rejected early.
+                    The device-tree root defaults to <code>/proc/device-tree</code> and can be overridden with
+                    <code>MEADOW_DEVICETREE_PATH</code>; the deploy script mounts the host device tree at
+                    <code>/run/meadow/device-tree</code> because Docker masks <code>/sys/firmware</code> inside the
+                    container.
                 </p>
 
                 <div class="callout warn">
@@ -320,12 +324,14 @@ Top-left "L" orientation pattern (13 bytes, 4 lit):
                 </p>
 
                 <div class="callout warn">
-                    <span class="callout-title">Physical orientation is a hardware check</span>
+                    <span class="callout-title">Physical orientation verification</span>
                     <p>
-                        The logical row/column mapping is fixed by the protocol, but the mounted panel may appear
-                        rotated, mirrored, or affected by scan order. The sample does not silently rotate or flip
-                        the frame. Use <code>MEADOW_MATRIX_TEST_PATTERN=corner</code> to see where the top-left
-                        “L” lands on the physical panel and adjust the asset or mounting expectations if needed.
+                        The logical row/column mapping is fixed by the protocol. On <code>UNOQ02</code>, the
+                        top-left “L” orientation pattern and logo were visually confirmed in the expected
+                        orientation, and the panel cleared as expected. If mounted or scanned differently, the
+                        panel may appear rotated, mirrored, or affected by scan order; the sample does not silently
+                        rotate or flip the frame. Use <code>MEADOW_MATRIX_TEST_PATTERN=corner</code> to verify the
+                        panel and adjust the asset or mounting expectations if needed.
                     </p>
                 </div>
             </section>

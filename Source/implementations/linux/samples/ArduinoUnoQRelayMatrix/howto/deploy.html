@@ -197,7 +197,12 @@
                             <tr>
                                 <td><code>-ContainerImage</code></td>
                                 <td><code>required</code></td>
-                                <td>Container image already available on the board, used to run the published app.</td>
+                                <td>Container image already available on the board that contains the .NET 8 runtime, used to run the published app.</td>
+                            </tr>
+                            <tr>
+                                <td><code>-ContainerDotnet</code></td>
+                                <td><code>dotnet</code></td>
+                                <td>Container <code>dotnet</code> executable name or absolute path used as the entrypoint inside the runtime container.</td>
                             </tr>
                             <tr>
                                 <td><code>-CleanRemote</code></td>
@@ -276,11 +281,15 @@
                     </li>
                     <li>
                         <strong>Run the sample in the app container</strong>
-                        Starts <code>docker run --rm --privileged --user 0:0</code> with read-only bind mounts
-                        for the device tree, router socket, .NET runtime, <code>ip</code>, host ARM64 libraries,
-                        and staged app. It passes <code>MEADOW_RELAY_HOLD_SECONDS</code> and
-                        <code>MEADOW_RELAY_I2C_ADDRESS</code>, captures output to
-                        <code>&lt;remote-root&gt;/relay-matrix-run.log</code>, prints it, and reports
+                        Starts <code>docker run --rm --user 0:0</code> with a read-only bind mount of
+                        <code>/sys/firmware/devicetree/base</code> at <code>/run/meadow/device-tree</code>, a
+                        read-only bind mount for the staged app at <code>/app</code>, and a bind mount for
+                        <code>/var/run/arduino-router.sock</code>. It sets
+                        <code>MEADOW_DEVICETREE_PATH=/run/meadow/device-tree</code>,
+                        <code>DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1</code>,
+                        <code>MEADOW_RELAY_HOLD_SECONDS</code>, and <code>MEADOW_RELAY_I2C_ADDRESS</code>, uses
+                        <code>-ContainerDotnet</code> as the entrypoint with <code>-ContainerImage</code>, captures
+                        output to <code>&lt;remote-root&gt;/relay-matrix-run.log</code>, prints it, and reports
                         <code>RELAY_MATRIX_EXIT=0</code> on success.
                     </li>
                     <li>
@@ -296,6 +305,17 @@
                         The host account may not have access to the <code>root:arduino-router</code> socket.
                         The runtime container runs as root so it can open the socket bind mount. This is a
                         deployment detail, not a change to socket ownership or product behavior.
+                    </p>
+                </div>
+
+                <div class="callout">
+                    <span class="callout-title">Why mount the device tree at <code>/run/meadow/device-tree</code>?</span>
+                    <p>
+                        Docker masks <code>/sys/firmware</code> inside the container, so the default
+                        <code>/proc/device-tree</code> path is present but its target is not readable. The script
+                        mounts the host <code>/sys/firmware/devicetree/base</code> read-only at
+                        <code>/run/meadow/device-tree</code> and sets <code>MEADOW_DEVICETREE_PATH</code> so board
+                        detection reads the real compatible/model values.
                     </p>
                 </div>
             </section>
@@ -374,10 +394,10 @@ Relay matrix test succeeded in &lt;elapsed&gt; seconds. Remote log: &lt;device&g
                         <div class="card-icon">TEST</div>
                         <h3>Check relays and panel</h3>
                         <p>
-                            On a physically observed board, confirm the relay clicks/indicator and contact for
-                            the active channel, that only one relay is closed at a time, and where digits 1–4
-                            land on the panel. Remote RPC verification cannot confirm physical relay closure or
-                            panel orientation.
+                            On <code>UNOQ02</code>, a human observer confirmed relay clicks in sequence 1–4,
+                            all-off cleanup, matching digits 1–4 appearing, and clear behavior. On other setups,
+                            confirm the relay clicks/indicator and contact for the active channel, that only one
+                            relay is closed at a time, and where digits 1–4 land on the panel.
                         </p>
                     </article>
                 </div>

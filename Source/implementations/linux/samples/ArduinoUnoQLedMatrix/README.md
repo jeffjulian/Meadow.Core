@@ -27,7 +27,7 @@ The pages are self-contained (local CSS/JavaScript and bundled IBM Plex fonts) w
 
 ## Requirements
 
-- An Arduino UNO Q board running Linux on the MPU, an account that can run the sample/deployment tooling, and .NET 8 available.
+- An Arduino UNO Q board running Linux on the MPU, an account that can run the sample/deployment tooling, and a .NET 8 runtime (host .NET or a `-ContainerImage` runtime container).
 - The UNO Q companion sketch deployed and started so the `meadow/unoq/v1` protocol (including `meadow/unoq/v1/info`) is registered with `arduino-router`.
   - Source and full deployment/RPC documentation: [`../../companion/ArduinoUnoQMeadowBridge/README.md`](../../companion/ArduinoUnoQMeadowBridge/README.md)
 - `arduino-router` running on the Linux MPU. The Meadow Bridge client connects to `/var/run/arduino-router.sock`.
@@ -112,7 +112,7 @@ sudo -u <board-user> env MEADOW_MATRIX_TEST_PATTERN=corner MEADOW_MATRIX_HOLD_SE
   -SkipSketchDeploy -Pattern corner -HoldSeconds 5
 ```
 
-Required parameters: `-Device`, `-RemoteRoot` (a non-root absolute path on the board), and `-ContainerImage` (an image already available on the board). `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, and `-GpioChipPath` are also required unless `-SkipSketchDeploy` is set; supply the paths discovered on your board's installation. `-User` and `-IdentityFile` are optional; when omitted, SSH uses the default target user and key configuration. Optional defaults are pattern `logo`, hold `15` seconds, post-flash delay `6` seconds, `-Dotnet dotnet`, and no remote cleanup.
+Required parameters: `-Device`, `-RemoteRoot` (a non-root absolute path on the board), and `-ContainerImage` (an image already available on the board that contains the .NET 8 runtime). `-OpenOcd`, `-OpenOcdDir`, `-OpenOcdConfig`, and `-GpioChipPath` are also required unless `-SkipSketchDeploy` is set; supply the paths discovered on your board's installation. `-User` and `-IdentityFile` are optional; when omitted, SSH uses the default target user and key configuration. Optional defaults are pattern `logo`, hold `15` seconds, post-flash delay `6` seconds, `-ContainerDotnet dotnet`, `-Dotnet dotnet`, and no remote cleanup.
 
 Other options:
 
@@ -122,13 +122,14 @@ Other options:
 - `-HoldSeconds <0.0..3600.0>` sets the frame hold duration.
 - `-SkipSketchDeploy` skips sketch staging/compilation/flashing and only publishes/runs the sample.
 - `-PostFlashDelaySeconds <0..120>` waits after flashing for the MCU sketch and router (default `6`).
+- `-ContainerDotnet <name-or-path>` is the `dotnet` executable name or absolute path inside the runtime container used as the container entrypoint (default `dotnet`).
 - `-CleanRemote` deletes the remote staging directory after a successful run.
 
 What the script does:
 
 1. Runs `dotnet publish -c Release` and copies the entire publish folder to `<remote-root>/led-matrix`. Deploying the whole folder, including `ArduinoUnoQLedMatrix.deps.json`, is required: `Meadow.Linux` references `System.Text.Json` 9.0.2 (`System.Text.Json.dll` assembly version `9.0.0.0`), and the .NET host will not probe the app directory for that assembly without the `.deps.json` entry. Copying `System.Text.Json.dll` by itself without the matching `.deps.json` produces `FileNotFoundException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.0'`.
 2. Unless `-SkipSketchDeploy` is set, copies the companion sketch to `<remote-root>/ArduinoUnoQMeadowBridge`, compiles it on the device with `arduino-cli compile --profile default --build-path <remote-root>/sketch-build`, and flashes the resulting `.ino.elf-zsk.bin` with the official `flash_sketch.cfg` via `<openocd>` (using scripts directory `<openocd-dir>`, board config `<openocd-config>`, and debug GPIO access through `<gpio-chip-path>`). The loader is taken from the installed Zephyr core, the sketch is placed at `0x8100000`, and the MCU is resumed. Do not use the board's `arduino-flash.sh` helper, which hardcodes the wrong sketch offset (`0x80F0000`) and can leave the MCU halted on failure.
-3. Runs the sample inside `docker run --privileged --user 0:0` with read-only bind mounts for `/sys/firmware/devicetree/base`, `/var/run/arduino-router.sock`, `/usr/share/dotnet`, `/usr/bin/ip`, the host ARM64 libraries, and the staged app. The root container can open the router socket regardless of host account group membership; no product code or socket permissions are changed.
+3. Runs the sample with `docker run --rm --user 0:0`, mounting `/sys/firmware/devicetree/base` read-only at `/run/meadow/device-tree` with `MEADOW_DEVICETREE_PATH=/run/meadow/device-tree` (Docker masks `/sys/firmware` inside the container, so the platform cannot read `/proc/device-tree` directly there), mounting the staged app read-only at `/app`, and mounting `/var/run/arduino-router.sock`. It sets `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and the hold/pattern environment variables, and uses `-ContainerDotnet` as the entrypoint with `-ContainerImage`. The root container can open the router socket regardless of host account group membership; no product code or socket permissions are changed, and no `--privileged` flag or host .NET/`ip`/ARM64 library mounts are used.
 4. Writes the sample output to `<remote-root>/led-matrix-run.log` on the device and exits non-zero if the sample fails.
 
 Do not paste only some files from `bin/Release/net8.0` or `dotnet publish` into a deployment directory. Always copy the complete publish output so the runtime config, `.deps.json`, native assets, `Assets/`, and `app.config.yaml` stay together.
@@ -141,7 +142,7 @@ Do not paste only some files from `bin/Release/net8.0` or `dotnet publish` into 
   - byte index `floor(i / 8)`;
   - bit within byte `i % 8`, LSB-first (`bit 0 = 0x01`).
 - This matches the companion sketch's `matrix/frame` packing (`led(i) = ((frame[i / 8] >> (i % 8)) & 1) != 0`).
-- The physical panel orientation has **not** been visually verified on hardware and may appear rotated 180°, mirrored, or affected by panel scan order (for example serpentine scanning) depending on how the board is mounted. The sample does **not** silently transform the logo frame. After checking the physical panel with the orientation test pattern, adjust the 8 × 13 grid/frame if your hardware mounting requires it.
+- The physical panel orientation was visually verified on `UNOQ02` hardware with the orientation test pattern and logo; other mounting configurations may still appear rotated 180°, mirrored, or affected by panel scan order (for example serpentine scanning) if mounted differently. The sample does **not** silently transform the logo frame. After checking the physical panel with the orientation test pattern, adjust the 8 × 13 grid/frame if your hardware mounting requires it.
 - The Wilderness Labs logo frame in `Assets/wilderness-logo-13x8.packed.txt` is `40 00 0c 98 33 fb a6 bb 32 e6 c7 27 20` (45 lit pixels). The human-readable grid is in `Assets/wilderness-logo-13x8.txt`, with details in `Assets/README.md`.
 
 ### Orientation test pattern
@@ -163,7 +164,7 @@ On a working UNO Q setup with the companion sketch running:
 - An orientation-pattern run (`MEADOW_MATRIX_TEST_PATTERN=corner`) logs the 13-byte top-left `L` pattern (`07 20 00 00 00 00 00 00 00 00 00 00 00`) and exits with code `0`.
 - Companion protocol checks cover matrix begin/frame/clear/end, local 12-byte rejection, sketch error `1002` for an invalid frame length, and sketch error `1006` for frame/clear before begin.
 
-**Limitation:** the device has no usable camera or human visual observer for remote verification. Bridge RPC success confirms the frames were accepted, but the physical row/column orientation, observed brightness, and visual clear behavior of the mounted panel must be verified on a physically observed board. Use the orientation test pattern and the documented packing to verify/adjust orientation there.
+**Physical verification:** on `UNOQ02`, a human observer confirmed that the orientation test pattern and Wilderness Labs logo appeared correctly oriented, with acceptable brightness and clear behavior. Other mounting setups should use the orientation test pattern and documented packing to verify/adjust orientation there.
 
 ## Frame and RPC limits
 

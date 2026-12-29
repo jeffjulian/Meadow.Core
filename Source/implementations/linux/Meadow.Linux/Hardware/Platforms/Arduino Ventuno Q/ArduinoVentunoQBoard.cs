@@ -14,8 +14,15 @@ internal static class ArduinoVentunoQBoard
     // The verified VENTUNO Q device-tree model is "Qualcomm Technologies, Inc. Monaco Monza addons".
     private const string CompactModel = "Ventuno Q";
     private const string DeviceTreeModelToken = "Monaco Monza";
-    private const string CompatiblePath = "/proc/device-tree/compatible";
-    private const string ModelPath = "/proc/device-tree/model";
+
+    /// <summary>
+    /// Environment variable that points to a host-provided device-tree directory when the
+    /// standard <c>/proc/device-tree</c> path is not visible (for example inside a container
+    /// where Docker masks <c>/sys/firmware</c> with a tmpfs).
+    /// </summary>
+    internal const string DeviceTreePathEnvironmentVariable = "MEADOW_DEVICETREE_PATH";
+
+    private const string DefaultDeviceTreePath = "/proc/device-tree";
 
     /// <summary>
     /// Determines whether the supplied device-tree compatible string or model identifies an Arduino VENTUNO Q.
@@ -58,24 +65,30 @@ internal static class ArduinoVentunoQBoard
 
     internal static string? ReadCompatible()
     {
-        try
-        {
-            return File.Exists(CompatiblePath)
-                ? File.ReadAllText(CompatiblePath)
-                : null;
-        }
-        catch
-        {
-            return null;
-        }
+        return ReadDeviceTreeText("compatible");
     }
 
     internal static string? ReadModel()
     {
+        return ReadDeviceTreeText("model");
+    }
+
+    internal static string DeviceTreeDirectory
+    {
+        get
+        {
+            var overridePath = Environment.GetEnvironmentVariable(DeviceTreePathEnvironmentVariable);
+            return string.IsNullOrWhiteSpace(overridePath) ? DefaultDeviceTreePath : overridePath;
+        }
+    }
+
+    private static string? ReadDeviceTreeText(string fileName)
+    {
         try
         {
-            return File.Exists(ModelPath)
-                ? File.ReadAllText(ModelPath)
+            var path = Path.Combine(DeviceTreeDirectory, fileName);
+            return File.Exists(path)
+                ? File.ReadAllText(path)
                 : null;
         }
         catch

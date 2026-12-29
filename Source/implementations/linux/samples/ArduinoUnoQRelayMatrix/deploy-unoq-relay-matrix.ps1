@@ -15,6 +15,7 @@ param(
     [string]$RemoteRoot,
     [Parameter(Mandatory = $true)]
     [string]$ContainerImage,
+    [string]$ContainerDotnet = 'dotnet',
     [string]$OpenOcd = '',
     [string]$OpenOcdDir = '',
     [string]$OpenOcdConfig = '',
@@ -35,7 +36,11 @@ if ([string]::IsNullOrWhiteSpace($RemoteRoot) -or -not $RemoteRoot.StartsWith('/
 }
 
 if ([string]::IsNullOrWhiteSpace($ContainerImage)) {
-    throw 'ContainerImage must not be empty. Supply the board runtime image with -ContainerImage.'
+    throw 'ContainerImage must not be empty. Supply a board runtime image that contains the .NET 8 runtime with -ContainerImage.'
+}
+
+if ([string]::IsNullOrWhiteSpace($ContainerDotnet)) {
+    throw 'ContainerDotnet must not be empty. Supply the dotnet executable name or absolute path inside the runtime container.'
 }
 
 if (-not $SkipSketchDeploy) {
@@ -69,6 +74,7 @@ if (-not [string]::IsNullOrWhiteSpace($User)) {
 }
 Assert-SingleQuoteSafe -Name 'RemoteRoot' -Value $RemoteRoot
 Assert-SingleQuoteSafe -Name 'ContainerImage' -Value $ContainerImage
+Assert-SingleQuoteSafe -Name 'ContainerDotnet' -Value $ContainerDotnet
 if (-not $SkipSketchDeploy) {
     Assert-SingleQuoteSafe -Name 'OpenOcd' -Value $OpenOcd
     Assert-SingleQuoteSafe -Name 'OpenOcdDir' -Value $OpenOcdDir
@@ -279,20 +285,15 @@ $relayAddressText = $RelayAddress.ToString([System.Globalization.CultureInfo]::I
 Write-Step "Running relay matrix sample on $Device" "Container output is captured to ${Device}:$remoteRunLog and printed when the container exits. Expected wait: up to $timeoutSeconds seconds (four channels at $HoldSeconds s plus startup and cleanup)."
 $runScript = @'
 set +e
-timeout {{TIMEOUT_SECONDS}} docker run --rm --privileged --user 0:0 \
-  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+timeout {{TIMEOUT_SECONDS}} docker run --rm --user 0:0 \
+  -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
-  -v /usr/share/dotnet:/usr/share/dotnet:ro \
-  -v /usr/bin/ip:/usr/bin/ip:ro \
-  -v /usr/lib/aarch64-linux-gnu:/hostlib:ro \
   -v '{{APP_REMOTE}}':/app:ro \
-  -e DOTNET_ROOT=/usr/share/dotnet \
-  -e DOTNET_ROLL_FORWARD=Major \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
-  -e LD_LIBRARY_PATH=/hostlib \
+  -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
   -e MEADOW_RELAY_HOLD_SECONDS={{HOLD_SECONDS}} \
   -e MEADOW_RELAY_I2C_ADDRESS={{RELAY_ADDRESS}} \
-  --entrypoint /usr/share/dotnet/dotnet \
+  --entrypoint '{{CONTAINER_DOTNET}}' \
   '{{IMAGE}}' /app/ArduinoUnoQRelayMatrix.dll > '{{REMOTE_LOG}}' 2>&1
 rc=$?
 cat '{{REMOTE_LOG}}'
@@ -304,6 +305,7 @@ $runScript = $runScript.
     Replace('{{APP_REMOTE}}', $appRemoteDir).
     Replace('{{HOLD_SECONDS}}', $holdSecondsText).
     Replace('{{RELAY_ADDRESS}}', $relayAddressText).
+    Replace('{{CONTAINER_DOTNET}}', $ContainerDotnet).
     Replace('{{IMAGE}}', $ContainerImage).
     Replace('{{REMOTE_LOG}}', $remoteRunLog)
 

@@ -13,7 +13,7 @@ public partial class ArduinoVentunoQ
     /// through the Arduino Router socket and companion sketch. Pin objects are only exposed through
     /// <see cref="Meadow.Pinouts.ArduinoVentunoQPinout.AllPins"/> after Bridge probing succeeds.
     /// </remarks>
-    public class BridgePin : Pin
+    public class BridgePin : ArduinoBridgePin
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="BridgePin"/> class.
@@ -29,26 +29,15 @@ public partial class ArduinoVentunoQ
             object key,
             int logicalPin,
             IList<IChannelInfo>? supportedChannels)
-            : base(controller, name, key, supportedChannels)
+            : base(controller, name, key, logicalPin, supportedChannels)
         {
-            LogicalPin = logicalPin;
         }
 
-        /// <summary>
-        /// Gets the logical Arduino MCU pin number (0..21). A0..A5 map to 14..19.
-        /// </summary>
-        public int LogicalPin { get; }
+        /// <inheritdoc/>
+        public override bool IsAnalogCapable => ArduinoVentunoQBridgePinInfo.IsAnalogCapable(LogicalPin);
 
-        /// <summary>
-        /// Gets a value indicating whether this pin can be used as an analog input (A0..A5, logical pins 14..19).
-        /// </summary>
-        public bool IsAnalogCapable => ArduinoVentunoQBridgePinInfo.IsAnalogCapable(LogicalPin);
-
-        /// <summary>
-        /// Gets a value indicating whether this pin supports MCU PWM output on the verified VENTUNO Q header
-        /// channels (D3, D5, D6, D9, and D11).
-        /// </summary>
-        public bool IsPwmCapable => ArduinoVentunoQBridgePinInfo.IsPwmCapable(LogicalPin);
+        /// <inheritdoc/>
+        public override bool IsPwmCapable => ArduinoVentunoQBridgePinInfo.IsPwmCapable(LogicalPin);
     }
 }
 

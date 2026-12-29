@@ -11,8 +11,8 @@ namespace ArduinoVentunoQDiagnostics;
 
 public class MeadowApp : App<ArduinoVentunoQ>
 {
-    private const string CompatiblePath = "/proc/device-tree/compatible";
-    private const string ModelPath = "/proc/device-tree/model";
+    private const string DefaultDeviceTreePath = "/proc/device-tree";
+    private const string DeviceTreePathEnvironmentVariable = "MEADOW_DEVICETREE_PATH";
     private const string LedsRoot = "/sys/class/leds";
     private static readonly TimeSpan LedToggleDelay = TimeSpan.FromMilliseconds(750);
 
@@ -21,8 +21,11 @@ public class MeadowApp : App<ArduinoVentunoQ>
         Resolver.Log.Info($"Model: {Device.Information.Model}");
         Resolver.Log.Info($"OS: {Device.Information.OSVersion}");
         Resolver.Log.Info($"Platform: {Device.Information.Platform}");
-        Resolver.Log.Info($"Detected compatible ({CompatiblePath}): {TryReadText(CompatiblePath, replaceNul: true) ?? "<unavailable>"}");
-        Resolver.Log.Info($"Detected model ({ModelPath}): {TryReadText(ModelPath, replaceNul: true) ?? "<unavailable>"}");
+        var deviceTreePath = GetDeviceTreePath();
+        var compatiblePath = Path.Combine(deviceTreePath, "compatible");
+        var modelPath = Path.Combine(deviceTreePath, "model");
+        Resolver.Log.Info($"Detected compatible ({compatiblePath}): {TryReadText(compatiblePath, replaceNul: true) ?? "<unavailable>"}");
+        Resolver.Log.Info($"Detected model ({modelPath}): {TryReadText(modelPath, replaceNul: true) ?? "<unavailable>"}");
         Resolver.Log.Info($"Capabilities: Wi-Fi={Device.Capabilities.Network.HasWiFi}, Ethernet={Device.Capabilities.Network.HasEthernet}, Analog={Device.Capabilities.Analog.HasAdc}, Storage={Device.Capabilities.Storage.HasSd}");
         Resolver.Log.Info($"Pin count: {Device.Pins.AllPins.Count}");
 
@@ -177,6 +180,12 @@ public class MeadowApp : App<ArduinoVentunoQ>
             Resolver.Log.Warn(
                 $"State readback mismatch for LED {property} ({pin.Name}): wrote {expected}, read {actual}.");
         }
+    }
+
+    private static string GetDeviceTreePath()
+    {
+        var overridePath = Environment.GetEnvironmentVariable(DeviceTreePathEnvironmentVariable);
+        return string.IsNullOrWhiteSpace(overridePath) ? DefaultDeviceTreePath : overridePath;
     }
 
     private static string? TryReadText(string path, bool replaceNul = false)

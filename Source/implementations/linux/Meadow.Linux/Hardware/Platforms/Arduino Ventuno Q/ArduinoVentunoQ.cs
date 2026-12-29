@@ -14,30 +14,16 @@ namespace Meadow;
 /// (<c>/sys/class/leds/pca963x:*</c>, driven by a PCA9635). The Arduino headers, ADC, PWM, SPI, I2C, and onboard LED matrix are
 /// owned by the STM32H5F5 MCU and are only reachable through the Arduino Bridge / MCU companion sketch
 /// (<c>meadow/ventunoq/v1</c>). Bridge-backed header pins are exposed only after <see cref="Initialize"/> or
-/// <see cref="TryInitializeBridge"/> verifies that the router socket and companion sketch are available.
+/// <c>TryInitializeBridge</c> verifies that the router socket and companion sketch are available.
 /// <see cref="DeviceCapabilities"/> describes the Linux MPU path, not the full MCU-capable board; use
-/// <see cref="BridgeStatus"/> for Bridge availability.
+/// <c>BridgeStatus</c> for Bridge availability.
 /// </summary>
-public partial class ArduinoVentunoQ : Linux
+public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinMode, ArduinoVentunoQCompanion, ArduinoVentunoQBridgeStatus>
 {
     private const string ReservedSerialPortPath = "/dev/ttySTM0";
     private const int MaxSupportedI2cBus = 2;
 
-    /// <summary>
-    /// The maximum time, in seconds, that the initial Bridge availability probe waits for the companion
-    /// sketch's <c>meadow/ventunoq/v1/info</c> response. Individual port operations use the configured client timeout.
-    /// </summary>
-    private static readonly TimeSpan BridgeProbeTimeout = TimeSpan.FromSeconds(2);
-
     private readonly DeviceCapabilities _capabilities;
-    private readonly Func<ArduinoVentunoQCompanion?>? _bridgeProbeFactory;
-    private readonly object _bridgeLock = new();
-    private volatile ArduinoVentunoQCompanion? _companion;
-    private volatile ArduinoVentunoQBridgeStatus _bridgeStatus = new(
-        ArduinoVentunoQBridgeState.NotInitialized,
-        protocolVersion: null,
-        socketPath: null,
-        unavailableReason: null);
 
     /// <inheritdoc/>
     public ArduinoVentunoQPinout Pins { get; }
@@ -46,49 +32,19 @@ public partial class ArduinoVentunoQ : Linux
     public override DeviceCapabilities Capabilities => _capabilities;
 
     /// <summary>
-    /// Gets the Arduino Bridge / MCU companion availability status for this board.
-    /// </summary>
-    /// <remarks>
-    /// This is separate from <see cref="Capabilities"/>, which describes Linux MPU-owned resources only.
-    /// The status is <see cref="ArduinoVentunoQBridgeState.NotInitialized"/> until <see cref="Initialize"/> or
-    /// <see cref="TryInitializeBridge"/> is called. When the status is not
-    /// <see cref="ArduinoVentunoQBridgeState.Available"/>, the logical header pins (<c>D0</c>-<c>D21</c> and
-    /// <c>A0</c>-<c>A5</c>) are not exposed by <see cref="Pins"/>.
-    /// Each read returns an immutable snapshot from a volatile publication point, and a new snapshot is
-    /// published atomically whenever Bridge availability changes.
-    /// </remarks>
-    public ArduinoVentunoQBridgeStatus BridgeStatus => _bridgeStatus;
-
-    /// <summary>
-    /// Gets the verified companion sketch wrapper when Bridge support is available; otherwise <c>null</c>.
-    /// </summary>
-    /// <remarks>
-    /// All header GPIO, ADC, PWM, SPI, I2C, and LED matrix operations through this wrapper are synchronous
-    /// MessagePack-RPC round trips over the Arduino Router socket. Failures propagate as
-    /// <see cref="BridgeException"/> subtypes and never fall back to Linux gpiod, sysfs GPIO, spidev, or
-    /// internal Linux I2C buses.
-    /// </remarks>
-    public ArduinoVentunoQCompanion? BridgeCompanion
-    {
-        get
-        {
-            lock (_bridgeLock)
-            {
-                return _companion;
-            }
-        }
-    }
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="ArduinoVentunoQ"/> class.
     /// </summary>
     /// <exception cref="PlatformNotSupportedException">Thrown when the current device is not an Arduino VENTUNO Q.</exception>
     public ArduinoVentunoQ()
-        : base(CreateValidatedDeviceInformation(), platformOS: new ArduinoVentunoQPlatformOS())
+        : base(
+            CreateValidatedDeviceInformation(),
+            initializeHostResources: true,
+            platformOS: new ArduinoVentunoQPlatformOS(),
+            bridgeProbeFactory: CreateDefaultBridgeCompanion,
+            initialBridgeStatus: CreateInitialBridgeStatus())
     {
         Pins = new ArduinoVentunoQPinout { Controller = this };
         _capabilities = CreateCapabilities();
-        _bridgeProbeFactory = CreateDefaultBridgeCompanion;
     }
 
     /// <summary>
@@ -108,16 +64,17 @@ public partial class ArduinoVentunoQ : Linux
     /// </summary>
     /// <param name="compatible">The device-tree compatible string to validate.</param>
     /// <param name="model">The device-tree model string to validate.</param>
-    /// <param name="bridgeProbeFactory">Factory used by <see cref="Initialize"/> / <see cref="TryInitializeBridge"/> to create a companion wrapper, or <c>null</c> to leave Bridge probing disabled.</param>
+    /// <param name="bridgeProbeFactory">Factory used by <c>Initialize</c> / <c>TryInitializeBridge</c> to create a companion wrapper, or <c>null</c> to leave Bridge probing disabled.</param>
     internal ArduinoVentunoQ(string? compatible, string? model, Func<ArduinoVentunoQCompanion?>? bridgeProbeFactory)
         : base(
             CreateValidatedDeviceInformation(compatible, model, loadHostInfo: false),
             initializeHostResources: false,
-            platformOS: new ArduinoVentunoQPlatformOS())
+            platformOS: new ArduinoVentunoQPlatformOS(),
+            bridgeProbeFactory: bridgeProbeFactory,
+            initialBridgeStatus: CreateInitialBridgeStatus())
     {
         Pins = new ArduinoVentunoQPinout { Controller = this };
         _capabilities = CreateCapabilities();
-        _bridgeProbeFactory = bridgeProbeFactory;
     }
 
     private static ArduinoVentunoQDeviceInfo CreateValidatedDeviceInformation()
@@ -163,113 +120,48 @@ public partial class ArduinoVentunoQ : Linux
         return new ArduinoVentunoQCompanion(new ArduinoRouterClient());
     }
 
-    /// <summary>
-    /// Attempts to initialize and verify Arduino Bridge / MCU companion support by querying the versioned
-    /// <c>meadow/ventunoq/v1/info</c> RPC method through the Arduino Router Unix socket.
-    /// </summary>
-    /// <returns><c>true</c> when the companion protocol is available and the logical header pins are exposed; otherwise <c>false</c>.</returns>
-    /// <remarks>
-    /// <para>
-    /// This method is synchronous and performs one request/response round trip with a two-second probe timeout
-    /// when probing is enabled and Bridge support is not already available. If the router socket is missing or
-    /// the companion method is not registered, the failure is recorded in <see cref="BridgeStatus"/> with an
-    /// actionable reason and this method returns <c>false</c>; it does not throw for expected Bridge failures
-    /// and never falls back to local gpiod or Linux buses.
-    /// </para>
-    /// <para>
-    /// When the platform was constructed through the test-only constructors without a bridge factory, probing is
-    /// disabled; this method returns <c>false</c> and leaves <see cref="BridgeStatus"/> in the
-    /// <see cref="ArduinoVentunoQBridgeState.NotInitialized"/> state.
-    /// </para>
-    /// </remarks>
-    public bool TryInitializeBridge()
+    private static ArduinoVentunoQBridgeStatus CreateInitialBridgeStatus()
     {
-        lock (_bridgeLock)
-        {
-            if (_bridgeStatus.IsAvailable && _companion != null)
-            {
-                return true;
-            }
-
-            if (_bridgeProbeFactory == null)
-            {
-                return false;
-            }
-
-            ArduinoVentunoQCompanion? companion = null;
-            try
-            {
-                companion = _bridgeProbeFactory();
-                if (companion == null)
-                {
-                    SetBridgeUnavailable(
-                        "The Arduino VENTUNO Q Bridge companion factory returned null.",
-                        ArduinoRouterClient.DefaultSocketPath);
-                    return false;
-                }
-
-                var socketPath = companion.Client.SocketPath ?? ArduinoRouterClient.DefaultSocketPath;
-                var version = companion.Info(BridgeProbeTimeout);
-
-                _companion = companion;
-                Pins.SetBridgeAvailable(true);
-                _bridgeStatus = new ArduinoVentunoQBridgeStatus(
-                    ArduinoVentunoQBridgeState.Available,
-                    protocolVersion: version,
-                    socketPath: socketPath,
-                    unavailableReason: null);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                if (companion != null)
-                {
-                    try
-                    {
-                        companion.Client.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                    }
-                    catch
-                    {
-                        // Disposal failures while recording an unavailable Bridge must not hide the probe failure.
-                    }
-                }
-
-                var socketPath = companion?.Client.SocketPath ?? ArduinoRouterClient.DefaultSocketPath;
-                SetBridgeUnavailable(DescribeBridgeProbeFailure(ex), socketPath);
-                return false;
-            }
-        }
+        return new ArduinoVentunoQBridgeStatus(
+            ArduinoVentunoQBridgeState.NotInitialized,
+            protocolVersion: null,
+            socketPath: null,
+            unavailableReason: null);
     }
 
-    private void SetBridgeUnavailable(string reason, string socketPath)
+    /// <inheritdoc/>
+    protected override string BoardName => "VENTUNO Q";
+
+    /// <inheritdoc/>
+    protected override string CompanionProtocolVersion => ArduinoVentunoQCompanion.ProtocolVersion;
+
+    /// <inheritdoc/>
+    protected override string CompanionInfoMethod => ArduinoVentunoQCompanion.InfoMethod;
+
+    /// <inheritdoc/>
+    protected override void SetPinoutBridgeAvailable(bool available)
     {
-        _companion = null;
-        Pins.SetBridgeAvailable(false);
-        _bridgeStatus = new ArduinoVentunoQBridgeStatus(
+        Pins.SetBridgeAvailable(available);
+    }
+
+    /// <inheritdoc/>
+    protected override ArduinoVentunoQBridgeStatus CreateAvailableBridgeStatus(string protocolVersion, string socketPath)
+    {
+        return new ArduinoVentunoQBridgeStatus(
+            ArduinoVentunoQBridgeState.Available,
+            protocolVersion: protocolVersion,
+            socketPath: socketPath,
+            unavailableReason: null);
+    }
+
+    /// <inheritdoc/>
+    protected override ArduinoVentunoQBridgeStatus CreateUnavailableBridgeStatus(string reason, string socketPath)
+    {
+        return new ArduinoVentunoQBridgeStatus(
             ArduinoVentunoQBridgeState.Unavailable,
             protocolVersion: null,
             socketPath: socketPath,
             unavailableReason: reason);
-    }
-
-    private static string DescribeBridgeProbeFailure(Exception ex)
-    {
-        if (ex is BridgeRpcException rpc && rpc.IsMethodNotAvailable)
-        {
-            return
-                $"The Arduino VENTUNO Q companion sketch protocol '{ArduinoVentunoQCompanion.ProtocolVersion}' is not registered on the Arduino Router " +
-                $"(method '{rpc.Method ?? ArduinoVentunoQCompanion.InfoMethod}' is not available). Deploy and start the companion sketch, then call " +
-                $"TryInitializeBridge. Detail: {ex.Message}";
-        }
-
-        if (ex is BridgeTransportException)
-        {
-            return
-                "Unable to reach the Arduino Router socket. Ensure arduino-router is running and the current process has permission to access " +
-                $"the socket. Bridge-backed MCU headers are unavailable. Detail: {ex.Message}";
-        }
-
-        return $"{ex.GetType().Name}: {ex.Message}";
     }
 
     /// <inheritdoc/>
@@ -729,20 +621,6 @@ public partial class ArduinoVentunoQ : Linux
         throw CreatePwmNotSupportedException();
     }
 
-    private ArduinoVentunoQCompanion RequireCompanion(string operation)
-    {
-        lock (_bridgeLock)
-        {
-            var companion = _companion;
-            if (companion != null && _bridgeStatus.IsAvailable)
-            {
-                return companion;
-            }
-        }
-
-        throw CreateBridgeUnavailableException(operation);
-    }
-
     private static ArduinoVentunoQ.BridgeAnalogInputPort CreateBridgeAnalogInputPort(BridgePin pin, ArduinoVentunoQCompanion companion, int sampleCount, TimeSpan sampleInterval, Voltage reference)
     {
         ValidateAnalogCapable(pin);
@@ -788,7 +666,8 @@ public partial class ArduinoVentunoQ : Linux
         }
     }
 
-    private PlatformNotSupportedException CreateBridgeUnavailableException(string operation)
+    /// <inheritdoc/>
+    protected override PlatformNotSupportedException CreateBridgeUnavailableException(string operation)
     {
         var status = BridgeStatus;
         if (status.IsInitialized && !string.IsNullOrWhiteSpace(status.UnavailableReason))
@@ -803,17 +682,6 @@ public partial class ArduinoVentunoQ : Linux
             $"{operation} requires initialized Arduino Bridge / MCU sketch support on the Arduino VENTUNO Q. " +
             "Bridge support has not been initialized or verified; call Initialize or TryInitializeBridge after ensuring arduino-router " +
             "and the meadow/ventunoq/v1 companion sketch are running. The Linux MPU will not fall back to gpiod or internal Linux buses.");
-    }
-
-    private string FormatBridgeUnavailableSuffix()
-    {
-        var status = BridgeStatus;
-        if (status.IsInitialized && !status.IsAvailable && !string.IsNullOrWhiteSpace(status.UnavailableReason))
-        {
-            return $" Bridge status: {status.UnavailableReason}";
-        }
-
-        return string.Empty;
     }
 
     private static PlatformNotSupportedException CreateAnalogNotSupportedException()

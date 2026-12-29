@@ -91,6 +91,10 @@
                     <code>/proc/device-tree/compatible</code> and requiring the token <code>arduino,imola</code>.
                     If that value is absent or empty, it falls back to checking <code>/proc/device-tree/model</code>
                     for <code>Arduino Uno Q</code> or <code>Arduino UnoQ</code>. Other hardware is rejected early.
+                    The device-tree root defaults to <code>/proc/device-tree</code> and can be overridden with
+                    <code>MEADOW_DEVICETREE_PATH</code>; the deploy script mounts the host device tree at
+                    <code>/run/meadow/device-tree</code> because Docker masks <code>/sys/firmware</code> inside the
+                    container.
                 </p>
 
                 <div class="callout warn">
@@ -434,13 +438,13 @@ Relay 4 (13 bytes, 14 lit):
                 </p>
 
                 <div class="callout warn">
-                    <span class="callout-title">Physical orientation is a hardware check</span>
+                    <span class="callout-title">Physical orientation verification</span>
                     <p>
-                        The logical row/column mapping is fixed by the protocol, but the mounted panel may appear
-                        rotated, mirrored, or affected by scan order. The sample does not silently rotate or flip
-                        the frames. On a physically observed board, use the LED matrix sample's orientation
-                        pattern to see where the top-left region lands, then adjust the grids/packed bytes if
-                        your mounting requires it.
+                        The logical row/column mapping is fixed by the protocol. On <code>UNOQ02</code>, digits
+                        1–4 appeared correctly and cleared. If mounted or scanned differently, the panel may
+                        appear rotated, mirrored, or affected by scan order; the sample does not silently rotate
+                        or flip the frames. Use the LED matrix sample's orientation pattern to see where the
+                        top-left region lands, then adjust the grids/packed bytes if your mounting requires it.
                     </p>
                 </div>
             </section>

@@ -95,6 +95,18 @@
                     column 0 is at the left; physical orientation depends on how the board is mounted. The
                     digits are 5 columns wide and 7 rows tall, centered on the canvas.
                 </p>
+                <div class="callout warn">
+                    <span class="callout-title">Live verification status (2026-12-28)</span>
+                    <p>
+                        The sample reached Bridge <code>Available</code> and loaded all four digit frames on a
+                        VENTUNO Q, then failed initializing the relay at <code>0x11</code> on Qwiic bus 1 with
+                        <code>BridgeRpcException</code> / application error <code>1005</code>
+                        (<code>i2c/write failed</code>). A 1..127 address scan on buses 1, 0, and 2 found zero ACK
+                        addresses. This is <strong>not</strong> yet a successful relay cycling run; verify the
+                        physical relay connection/power/cable/address, Qwiic connector, and board pull-ups before
+                        relying on the relay path.
+                    </p>
+                </div>
                 <noscript>
                     <div class="callout warn">
                         <span class="callout-title">JavaScript is disabled</span>

@@ -349,6 +349,17 @@ docker info --format '{{.ServerVersion}}'</code></pre>
                         permissions.
                     </p>
                 </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Container device-tree detection</span>
+                    <p>
+                        If the run log reports <code>The current device is not an Arduino UNO Q</code> with
+                        missing compatible/model values, the container cannot see the device tree. Docker masks
+                        <code>/sys/firmware</code>, so mount <code>/sys/firmware/devicetree/base</code> at a readable
+                        path and set <code>MEADOW_DEVICETREE_PATH</code> to it. The deploy script uses
+                        <code>/run/meadow/device-tree</code>.
+                    </p>
+                </div>
             </section>
 
             <section id="check-sketch">
@@ -454,7 +465,7 @@ Calling meadow/unoq/v1/matrix/begin...</code></pre>
                     <li><strong><code>BridgeRpcException</code> code <code>1007</code>:</strong> the companion rejected the I2C bus number. Qwiic is bus 1 (<code>Wire1</code>); bus 0 is header I2C and bus 2 is optional <code>Wire2</code>. Confirm the deployed sketch supports the bus map and matches this repository.</li>
                     <li><strong>Firmware version differs:</strong> a typical controller returns <code>1</code> from register <code>0x13</code>. Record the value; confirm it is the same Grove 4-Channel SPDT Relay board and controller revision.</li>
                     <li><strong>Invalid configuration warnings:</strong> <code>MEADOW_RELAY_HOLD_SECONDS</code> must be a non-negative finite number (default 5); <code>MEADOW_RELAY_I2C_ADDRESS</code> must be <code>1..127</code> in decimal or <code>0x</code>-prefixed hex (default <code>0x11</code>). Invalid values log a warning and fall back safely.</li>
-                    <li><strong>I2C transfer succeeds but a relay does not physically actuate:</strong> RPC/register success only proves the I2C write reached the board controller. Check the relay board's power, coil/indicator behavior, and contact wiring on a physically observed setup. The remote verification environment could not observe clicks or outputs.</li>
+                    <li><strong>I2C transfer succeeds but a relay does not physically actuate:</strong> RPC/register success only proves the I2C write reached the board controller. Check the relay board's power, coil/indicator behavior, and contact wiring on the physical setup. On <code>UNOQ02</code>, audible clicks in sequence, all-off cleanup, digit display, and clear behavior were confirmed; contact continuity and indicator LED observation were not separately recorded.</li>
                 </ul>
 
                 <div class="callout">

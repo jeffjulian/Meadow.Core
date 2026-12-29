@@ -266,6 +266,17 @@ docker info --format '{{.ServerVersion}}'</code></pre>
                         permissions.
                     </p>
                 </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Container device-tree detection</span>
+                    <p>
+                        If the run log reports <code>The current device is not an Arduino VENTUNO Q</code> with
+                        missing compatible/model values, the container cannot see the device tree. Docker masks
+                        <code>/sys/firmware</code>, so mount <code>/sys/firmware/devicetree/base</code> at a readable
+                        path and set <code>MEADOW_DEVICETREE_PATH</code> to it. The deploy script uses
+                        <code>/run/meadow/device-tree</code>.
+                    </p>
+                </div>
             </section>
 
             <section id="check-sketch">

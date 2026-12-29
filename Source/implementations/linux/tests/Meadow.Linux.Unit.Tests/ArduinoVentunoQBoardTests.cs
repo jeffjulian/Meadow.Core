@@ -1,4 +1,6 @@
 using Meadow;
+using System;
+using System.IO;
 using Xunit;
 
 namespace M4L.Unit.Tests;
@@ -77,5 +79,37 @@ public class ArduinoVentunoQBoardTests
         Assert.False(ArduinoVentunoQBoard.IsArduinoVentunoQ(piCompatible, "Raspberry Pi 4 Model B"));
         Assert.False(ArduinoVentunoQBoard.IsArduinoVentunoQ(null, null));
         Assert.False(ArduinoVentunoQBoard.IsArduinoVentunoQ(string.Empty, string.Empty));
+    }
+
+    [Fact]
+    public void Reads_Board_Identity_From_DeviceTree_Path_Override()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "meadow-ventuno-board-" + Guid.NewGuid().ToString("N"));
+        var compatible = string.Join("\0", new[] { "arduino,monza", "qcom,monaco-monza", "qcom,qcs8300" });
+        var model = "Qualcomm Technologies, Inc. Monaco Monza addons\0";
+        var variable = ArduinoVentunoQBoard.DeviceTreePathEnvironmentVariable;
+        var original = Environment.GetEnvironmentVariable(variable);
+
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "compatible"), compatible);
+            File.WriteAllText(Path.Combine(directory, "model"), model);
+
+            lock (typeof(ArduinoVentunoQBoard))
+            {
+                Environment.SetEnvironmentVariable(variable, directory);
+
+                Assert.Equal(directory, ArduinoVentunoQBoard.DeviceTreeDirectory);
+                Assert.Equal(compatible, ArduinoVentunoQBoard.ReadCompatible());
+                Assert.Equal(model, ArduinoVentunoQBoard.ReadModel());
+                Assert.True(ArduinoVentunoQBoard.IsCurrentBoard());
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

@@ -92,7 +92,10 @@
                     (UNO Q's <code>arduino,imola</code> token is rejected). If the compatible value is absent or
                     empty, it falls back to checking <code>/proc/device-tree/model</code> for
                     <code>Arduino Ventuno Q</code>, <code>Ventuno Q</code>, or <code>Monaco Monza</code>. Other
-                    hardware is rejected early.
+                    hardware is rejected early. The device-tree root defaults to <code>/proc/device-tree</code> and
+                    can be overridden with <code>MEADOW_DEVICETREE_PATH</code>; the deploy script mounts the host
+                    device tree at <code>/run/meadow/device-tree</code> because Docker masks
+                    <code>/sys/firmware</code> inside the container.
                 </p>
 
                 <div class="callout warn">
@@ -647,13 +650,24 @@ Relay 4 (13 bytes, 14 lit):
                     </li>
                 </ol>
 
+                <div class="callout warn">
+                    <span class="callout-title">Expected log, not the live 2026-12-28 result</span>
+                    <p>
+                        The condensed log below shows the expected output on a working relay setup. The live
+                        2026-12-28 VENTUNO Q run reached Bridge <code>Available</code> and loaded all four digit
+                        frames, then failed initializing relay <code>0x11</code> with application error
+                        <code>1005</code> (<code>i2c/write failed</code>); a 1..127 scan on buses 1, 0, and 2 found
+                        zero ACK addresses. The relay cycle remains open pending physical relay/I2C verification.
+                    </p>
+                </div>
+
                 <div class="code-block">
                     <div class="code-head">
-                        <span>Successful run · condensed log</span>
+                        <span>Expected successful run · condensed log</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code>Model: Arduino Ventuno Q
-OS: Ubuntu 24.04.4 LTS
+OS: Ubuntu 24.04.5 LTS
 Platform: EmbeddedLinux
 Bridge state: Available
 Bridge protocol version: meadow/ventunoq/v1

@@ -89,7 +89,10 @@
                     (UNO Q's <code>arduino,imola</code> token is rejected). If the compatible value is absent or
                     empty, it falls back to checking <code>/proc/device-tree/model</code> for
                     <code>Arduino Ventuno Q</code>, <code>Ventuno Q</code>, or <code>Monaco Monza</code>. Other
-                    hardware is rejected early.
+                    hardware is rejected early. The device-tree root defaults to <code>/proc/device-tree</code> and
+                    can be overridden with <code>MEADOW_DEVICETREE_PATH</code>; the deploy script mounts the host
+                    device tree at <code>/run/meadow/device-tree</code> because Docker masks
+                    <code>/sys/firmware</code> inside the container.
                 </p>
 
                 <div class="callout warn">

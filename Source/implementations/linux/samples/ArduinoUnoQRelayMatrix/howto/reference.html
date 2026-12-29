@@ -581,8 +581,9 @@ led(i) = ((frame[byteIndex] &gt;&gt; bitInByte) &amp; 1) != 0</code></pre>
 
                 <p class="small muted">
                     Digits are 5 columns wide and 7 rows tall, centered horizontally in the 13-column canvas with
-                    row 7 blank. The physical panel orientation has not been remotely/visually confirmed; verify
-                    with a physically observed board.
+                    row 7 blank. Physical panel orientation and digit rendering were verified on
+                    <code>UNOQ02</code>; other mounting configurations should verify with the LED matrix
+                    sample's orientation pattern.
                 </p>
             </section>
 
@@ -632,6 +633,7 @@ led(i) = ((frame[byteIndex] &gt;&gt; bitInByte) &amp; 1) != 0</code></pre>
                             <tr><td><code>PostFlashDelaySeconds</code></td><td><code>6</code></td></tr>
                             <tr><td><code>RemoteRoot</code></td><td>required</td></tr>
                             <tr><td><code>ContainerImage</code></td><td>required</td></tr>
+                            <tr><td><code>ContainerDotnet</code></td><td><code>dotnet</code></td></tr>
                             <tr><td><code>OpenOcd</code> / <code>OpenOcdDir</code> / <code>OpenOcdConfig</code></td><td>required for full deploy</td></tr>
                             <tr><td><code>GpioChipPath</code></td><td>required for full deploy</td></tr>
                             <tr><td><code>Dotnet</code></td><td><code>dotnet</code></td></tr>
@@ -653,25 +655,25 @@ led(i) = ((frame[byteIndex] &gt;&gt; bitInByte) &amp; 1) != 0</code></pre>
                         <span>docker run · shape used by the script</span>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
-                    <pre><code>timeout {{TIMEOUT}} docker run --rm --privileged --user 0:0 \
-  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+                    <pre><code>timeout {{TIMEOUT}} docker run --rm --user 0:0 \
+  -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
-  -v /usr/share/dotnet:/usr/share/dotnet:ro \
-  -v /usr/bin/ip:/usr/bin/ip:ro \
-  -v /usr/lib/aarch64-linux-gnu:/hostlib:ro \
   -v &lt;remote-root&gt;/relay-matrix:/app:ro \
-  -e DOTNET_ROOT=/usr/share/dotnet \
-  -e DOTNET_ROLL_FORWARD=Major \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
-  -e LD_LIBRARY_PATH=/hostlib \
+  -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
   -e MEADOW_RELAY_HOLD_SECONDS={{HOLD}} \
   -e MEADOW_RELAY_I2C_ADDRESS={{RELAY_ADDRESS}} \
-  --entrypoint /usr/share/dotnet/dotnet \
+  --entrypoint {{CONTAINER_DOTNET}} \
   &lt;container-image&gt; \
   /app/ArduinoUnoQRelayMatrix.dll</code></pre>
                 </div>
 
                 <p class="small muted">
+                    <code>{{CONTAINER_DOTNET}}</code> is <code>-ContainerDotnet</code> (default <code>dotnet</code>).
+                    Docker masks <code>/sys/firmware</code> inside the container, so the host device tree is mounted
+                    at <code>/run/meadow/device-tree</code> and selected with
+                    <code>MEADOW_DEVICETREE_PATH=/run/meadow/device-tree</code>; the default path outside containers
+                    is <code>/proc/device-tree</code>.
                     Timeout is <code>max(60, ceil(holdSeconds * 4) + 60)</code> seconds. Output is captured to
                     <code>&lt;remote-root&gt;/relay-matrix-run.log</code> and printed after the container
                     exits. The complete publish folder must include <code>ArduinoUnoQRelayMatrix.deps.json</code>

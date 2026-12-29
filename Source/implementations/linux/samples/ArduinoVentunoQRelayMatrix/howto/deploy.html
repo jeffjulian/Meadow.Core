@@ -281,11 +281,13 @@
                     </li>
                     <li>
                         <strong>Run the sample in the app container</strong>
-                        Starts <code>docker run --rm --user 0:0</code> with read-only bind mounts for
-                        <code>/sys/firmware/devicetree/base</code> and the staged app at <code>/app</code>, and a bind
-                        mount for <code>/var/run/arduino-router.sock</code>. It sets
-                        <code>DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1</code> plus
-                        <code>MEADOW_RELAY_HOLD_SECONDS</code> and <code>MEADOW_RELAY_I2C_ADDRESS</code>, uses
+                        Starts <code>docker run --rm --user 0:0</code> with a read-only bind mount of
+                        <code>/sys/firmware/devicetree/base</code> at <code>/run/meadow/device-tree</code>, a read-only
+                        bind mount for the staged app at <code>/app</code>, and a bind mount for
+                        <code>/var/run/arduino-router.sock</code>. It sets
+                        <code>MEADOW_DEVICETREE_PATH=/run/meadow/device-tree</code>,
+                        <code>DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1</code>,
+                        <code>MEADOW_RELAY_HOLD_SECONDS</code>, and <code>MEADOW_RELAY_I2C_ADDRESS</code>, uses
                         <code>-ContainerDotnet</code> as the entrypoint with <code>-ContainerImage</code>, captures
                         output to <code>&lt;remote-root&gt;/relay-matrix-run.log</code>, prints it, and reports
                         <code>RELAY_MATRIX_EXIT=0</code> on success.
@@ -303,6 +305,17 @@
                         The host account may not have access to the <code>root:arduino-router</code> socket.
                         The runtime container runs as root so it can open the socket bind mount. This is a
                         deployment detail, not a change to socket ownership or product behavior.
+                    </p>
+                </div>
+
+                <div class="callout">
+                    <span class="callout-title">Why mount the device tree at <code>/run/meadow/device-tree</code>?</span>
+                    <p>
+                        Docker masks <code>/sys/firmware</code> inside the container, so the default
+                        <code>/proc/device-tree</code> path is present but its target is not readable. The script
+                        mounts the host <code>/sys/firmware/devicetree/base</code> read-only at
+                        <code>/run/meadow/device-tree</code> and sets <code>MEADOW_DEVICETREE_PATH</code> so board
+                        detection reads the real compatible/model values.
                     </p>
                 </div>
             </section>
@@ -365,6 +378,20 @@ Relay matrix test succeeded in &lt;elapsed&gt; seconds. Remote log: &lt;device&g
                     details, inspect the remote log, then check the physical relay board and panel on an
                     observed setup.
                 </p>
+
+                <div class="callout warn">
+                    <span class="callout-title">Current live status (2026-12-28)</span>
+                    <p>
+                        On a physical VENTUNO Q, the live relay run reached <code>Bridge state: Available</code> and
+                        loaded all four digit frames, then failed initializing the relay at <code>0x11</code> with
+                        <code>BridgeRpcException</code> / application error <code>1005</code>
+                        (<code>i2c/write failed</code>). Live <code>i2c/read</code>, <code>i2c/write</code>, and
+                        <code>i2c/exchange</code> to <code>0x11</code> all returned <code>1005</code>, and a 1..127
+                        scan on buses 1, 0, and 2 configured each bus but found zero ACK addresses. Treat the relay
+                        cycle and physical relay behavior as open; verify relay connection/power/cable/address,
+                        Qwiic connector selection, and pull-ups before expecting a successful run.
+                    </p>
+                </div>
 
                 <div class="card-grid">
                     <article class="card">

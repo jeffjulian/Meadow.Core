@@ -99,6 +99,11 @@ constructor fails early with a `PlatformNotSupportedException` describing the
 detected values. `Information.Model` reports `Arduino Uno Q`, and the platform
 reports `MeadowPlatform.EmbeddedLinux`.
 
+The device-tree root defaults to `/proc/device-tree` and can be overridden with
+`MEADOW_DEVICETREE_PATH`. Inside containers Docker masks `/sys/firmware`, so the
+sample deploy scripts mount the host `/sys/firmware/devicetree/base` read-only at
+`/run/meadow/device-tree` and set `MEADOW_DEVICETREE_PATH=/run/meadow/device-tree`.
+
 ## Arduino Bridge / MCU companion (Phase 2)
 
 ### Transport and protocol
@@ -312,8 +317,10 @@ Validation happens both locally and in the sketch:
 
 A 13-byte frame plus envelope fits inside the 256-byte sketch request buffer in
 one call. The frame format and logical 8-row × 13-column orientation are fixed by
-the protocol; physical panel rotation/brightness/clear behavior is not verified
-remotely and is documented as a hardware-check limitation in the sample README.
+the protocol; physical panel orientation (including the top-left `L` test pattern
+and Wilderness Labs logo), observed brightness, and clear behavior were visually
+verified on `UNOQ02`. Other mounting configurations can re-run the orientation
+test pattern as documented in the sample README.
 
 ### Unsupported APIs and rejection rules
 
@@ -343,10 +350,11 @@ connect 3.3 V or 5 V header signals directly to MPU SoC GPIO.
 Run `samples/ArduinoUnoQDiagnostics` as a user with access to the UNO Q device
 files and (when verifying Bridge) the Arduino Router socket. It logs
 `Information.Model`, `Information.OSVersion`, `Information.Platform`, detected
-board identity from `/proc/device-tree/compatible` and
-`/proc/device-tree/model`, `Device.Capabilities`, the pin count, and the complete
-`BridgeStatus` (`State`, initialized/available flags, socket path, protocol
-version, unavailable reason, and companion availability).
+board identity from `<device-tree>/compatible` and `<device-tree>/model`
+(`/proc/device-tree` by default, or `MEADOW_DEVICETREE_PATH` when set),
+`Device.Capabilities`, the pin count, and the complete `BridgeStatus` (`State`,
+initialized/available flags, socket path, protocol version, unavailable reason,
+and companion availability).
 
 LED diagnostics print `/sys/class/leds/<pin.Name>/max_brightness` and `trigger`
 for all six LEDs, parse the selected active trigger from the bracketed sysfs

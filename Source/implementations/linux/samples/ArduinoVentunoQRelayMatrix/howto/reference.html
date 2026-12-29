@@ -95,6 +95,18 @@
                         <code>/dev/i2c-*</code>, <code>/dev/spidev*</code>, or local emulation.
                     </p>
                 </div>
+
+                <div class="callout warn">
+                    <span class="callout-title">Live relay status (2026-12-28)</span>
+                    <p>
+                        Live Bridge probe, digit frame loading, diagnostics, and matrix RPCs succeeded, but
+                        <code>i2c/read|write|exchange</code> to relay <code>0x11</code> on Qwiic bus 1 returned
+                        application error <code>1005</code>, and a 1..127 scan on buses 1, 0, and 2 found zero ACK
+                        addresses. The relay sample failed at <code>i2c/write</code> <code>1005</code>; relay
+                        operation remains open pending physical connection/power/cable/address/Qwiic
+                        connector/pull-up verification.
+                    </p>
+                </div>
             </section>
 
             <section id="cheat-sheet">
@@ -655,10 +667,11 @@ led(i) = ((frame[byteIndex] &gt;&gt; bitInByte) &amp; 1) != 0</code></pre>
                         <button class="copy-btn" type="button">Copy</button>
                     </div>
                     <pre><code>timeout {{TIMEOUT}} docker run --rm --user 0:0 \
-  -v /sys/firmware/devicetree/base:/sys/firmware/devicetree/base:ro \
+  -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
   -v &lt;remote-root&gt;/relay-matrix:/app:ro \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+  -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
   -e MEADOW_RELAY_HOLD_SECONDS={{HOLD}} \
   -e MEADOW_RELAY_I2C_ADDRESS={{RELAY_ADDRESS}} \
   --entrypoint {{CONTAINER_DOTNET}} \
@@ -668,6 +681,10 @@ led(i) = ((frame[byteIndex] &gt;&gt; bitInByte) &amp; 1) != 0</code></pre>
 
                 <p class="small muted">
                     <code>{{CONTAINER_DOTNET}}</code> is <code>-ContainerDotnet</code> (default <code>dotnet</code>).
+                    Docker masks <code>/sys/firmware</code> inside the container, so the host device tree is mounted
+                    at <code>/run/meadow/device-tree</code> and selected with
+                    <code>MEADOW_DEVICETREE_PATH=/run/meadow/device-tree</code>; the default path outside containers
+                    is <code>/proc/device-tree</code>.
                     Timeout is <code>max(60, ceil(holdSeconds * 4) + 60)</code> seconds. Output is captured to
                     <code>&lt;remote-root&gt;/relay-matrix-run.log</code> and printed after the container
                     exits. The complete publish folder must include <code>ArduinoVentunoQRelayMatrix.deps.json</code>
