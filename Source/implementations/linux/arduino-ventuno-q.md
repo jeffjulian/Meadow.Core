@@ -17,7 +17,7 @@ bytes flash / 14%, 57,368 bytes RAM / 21% after the 7-bit UART parity-mask fix)
 and flashed cleanly via OpenOCD `flash_sketch.cfg`.
 
 Live hardware evidence recorded on 2026-12-28 (V1) and 2026-12-29/30 (V2
-probe, UART loopback, visual sweep, and SocketCAN loopback):
+probe, UART loopback, visual sweep, relay cycle, and SocketCAN loopback):
 
 - The full LED matrix sample deployment flow was verified end-to-end: publishing/
   staging, companion compilation with `--profile default`, OpenOCD flashing via
@@ -32,13 +32,14 @@ probe, UART loopback, visual sweep, and SocketCAN loopback):
   toggles/readbacks, all unsupported-path guards as PASS, and the Bridge surface
   metadata/guard checks as PASS.
 - A live V1 parity harness exercised all 16 V1 companion methods plus
-  router/protocol error paths. The only failures were the three relay I2C calls
-  on Qwiic bus `1` at address `0x11` (`i2c/read`, `i2c/write`, `i2c/exchange`),
-  each returning application error `1005`. An address scan across buses `1`,
-  `0`, and `2` configured each bus but found zero ACK addresses. The relay
-  sample run reached Bridge `Available` and loaded all four digit frames, then
-  failed initializing the Grove relay at `0x11` with `i2c/write` error `1005`;
-  it is **not** a successful relay cycling run.
+  router/protocol error paths. The initial 2026-12-28 run failed the three relay
+  I2C calls on Qwiic bus `1` at address `0x11` (`i2c/read`, `i2c/write`,
+  `i2c/exchange`) with application error `1005`, and an address scan found zero
+  ACK addresses. After physically reseating the Qwiic cable on 2026-12-30, a
+  bus `1` scan found `0x11`; firmware register `0x13` returned `1`, register
+  `0x10` writes succeeded, and the full relay + LED matrix sample ran with
+  relays `1` through `4` switching on and off in order while the matrix showed
+  digits `1`-`4` (cleanup turned all relays off and cleared/ended the matrix).
 - Live router/protocol behavior was verified: missing method code `2`, malformed
   RPC call `0xFD` (253), a 300-byte request rejected by the router with code `6`
   (`message size exceeds the limit`), and `meadow/ventunoq/v1/info` still
@@ -106,14 +107,13 @@ probe, UART loopback, visual sweep, and SocketCAN loopback):
   gpiochip2 pin 69, active-high, wakeup. `/proc/bus/input/devices` shows the
   `gpio-keys` keyboard (`event0`).
 
-The remaining hardware-verification blockers are: the Qwiic/relay I2C device
-path (no ACK at `0x11` on bus `1`); successful
-SPI electrical/external protocol checks beyond the verified D11↔D12 loopback and ADC/PWM electrical calibration;
+The remaining hardware-verification blockers are: SPI electrical/external
+protocol checks beyond the verified D11↔D12 loopback and ADC/PWM electrical calibration;
 timeout/disconnect and `1008`/`1009` live paths; the Arduino App Lab/IDE-managed
 deployment flow; calibrated DAC voltage (DMM/scope) rather than ADC readback;
 remaining visual details (matrix orientation direction and per-level intensity
-linearity, McLed brightness/PWM capability and boot state, and relay contacts/
-indicators); physical Linux user-button press/release is verified via
+linearity, McLed brightness/PWM capability and boot state, and external relay
+contact continuity beyond observed switching); physical Linux user-button press/release is verified via
 `/dev/input/event0` (`KEY_HOME` value `1` then `0` about 1.33 s later), while
 gpiod edge/debounce remains blocked by kernel ownership (the kernel `gpio-keys`
 driver owns `gpiochip2` lines `79` and `69`; live gpiod access was verified to
@@ -300,14 +300,15 @@ not apply to VENTUNO Q.
 
 Live I2C behavior on 2026-12-28: `i2c/configure` succeeded for buses `0`, `1`,
 and `2` and rejected bus `3` with `1007`; a write to unconfigured bus `0`
-returned `1005`. However, every transfer to the relay at `0x11` on Qwiic bus `1`
-returned `1005` (`i2c/read`: read failed/returned fewer bytes; `i2c/write`:
-write failed; `i2c/exchange`: exchange write failed), and a 1..127 address scan
-on buses `1`, `0`, and `2` configured each bus but found **zero ACK addresses**.
-The `i2c3` pinctrl entries (`i2c3_scl_pa8`, `i2c3_sda_pc9`) are pull-up
-open-drain in the generated device tree. The physical relay connection/power/
-cable/address and Qwiic connector/pull-ups remain open; do not treat relay I2C
-functionality as verified.
+returned `1005`. The initial relay transfers on Qwiic bus `1` at `0x11` returned
+`1005` and the address scan found zero ACK addresses. After physically reseating
+the Qwiic cable on 2026-12-30, a 1..127 scan on bus `1` found `0x11` (buses `0`
+and `2` had no ACK addresses), firmware register `0x13` read `1`, register
+`0x10` writes succeeded, and the full relay + matrix sample cycled relays `1`-`4`
+with matching matrix digits `1`-`4`; physical relay switching on/off and digits
+on the panel were observed. The `i2c3` pinctrl entries (`i2c3_scl_pa8`,
+`i2c3_sda_pc9`) are pull-up open-drain in the generated device tree. External
+relay contact continuity/load switching remains open.
 
 #### 5.3 ADC and DAC
 
@@ -615,7 +616,7 @@ hardware-verified merely because mock tests pass.
 | --- | --- | --- |
 | Bridge status/probe | mock-tested; live-verified | `ArduinoVentunoQBridgeStatus` reports `NotInitialized`, `Unavailable`, or `Available`, socket path, protocol version, and unavailable reason. `TryInitializeBridge()` probes `meadow/ventunoq/v1/info` with a 2 s timeout, publishes an atomic snapshot, and never falls back for expected failures. Live diagnostics, LED matrix, relay sample, and harness runs reported `Bridge state: Available`, socket `/var/run/arduino-router.sock`, protocol `meadow/ventunoq/v1`, and companion available. |
 | Pin exposure | mock-tested; live-verified | Twelve Linux LED pins are always available. When Bridge is unavailable, `Pins.AllPins` remains LED-only (12); when available it contains 40 pins (`12` LED + `22` digital `D0`–`D21` + `6` analog `A0`–`A5` aliases of logical pins `14`–`19`). The pinout also exposes the Linux `UserButton` pin and 12 `McLedPin` channels; `GetPin` resolves LED/header/`HAT*` names and throws `KeyNotFoundException` with available pins/Bridge reason when unresolved. Diagnostics reported 40 pins and PASS for `GetPin` D13/A0/D3/D10 metadata and Bridge pin guard checks; the unavailable-Bridge exposure path is mock-tested. |
-| Companion wrapper | mock-tested; all 16 V1 methods exercised live; V2 methods live-probed; I2C device transfer hardware-open | `BridgeCompanion` exposes `ArduinoVentunoQCompanion` with protocol `meadow/ventunoq/v1`, local validation, chunked SPI/I2C/UART transfers, DAC conversions, McLed/matrix grayscale validation, and bridge exception propagation. Live V1/V2 probes exercised `info`, `digital/configure|write|read`, `analog/read`, `pwm/write`, `spi/configure|transfer`, `i2c/configure`, `matrix/*`, `dac/write`, `uart/*`, `mcled/write`, and `matrix/grayscale-*` plus validation/error paths; `i2c/read|write|exchange` to relay `0x11` returned `1005`, so successful I2C device transfer/relay operation remains hardware-open. |
+| Companion wrapper | mock-tested; all 16 V1 methods exercised live; V2 methods live-probed; I2C/relay transfer live-verified | `BridgeCompanion` exposes `ArduinoVentunoQCompanion` with protocol `meadow/ventunoq/v1`, local validation, chunked SPI/I2C/UART transfers, DAC conversions, McLed/matrix grayscale validation, and bridge exception propagation. Live V1/V2 probes exercised `info`, `digital/configure|write|read`, `analog/read`, `pwm/write`, `spi/configure|transfer`, `i2c/configure`, `matrix/*`, `dac/write`, `uart/*`, `mcled/write`, and `matrix/grayscale-*` plus validation/error paths; after reseating the Qwiic cable, `i2c/read|write|exchange` to relay `0x11` succeeded, firmware version `1` was read, and the relay sample cycled relays `1`-`4`. |
 
 ### MCU Bridge-backed surface (`meadow/ventunoq/v1`)
 
@@ -627,7 +628,7 @@ hardware-verified merely because mock tests pass.
 | UART `Serial1` on `D0`/`D1` | mock-tested; RPC and loopback live-verified | `CreateSerialPort` recognizes `Serial1`/`D0`/`D1` case-insensitively and returns `BridgeUartSerialPort` (`ISerialPort`), never a Linux serial node. Non-MCU names delegate to base `Linux.CreateSerialPort`; `/dev/ttySTM0` stays reserved. Framing: baud `1..4,000,000`, data bits `5..8`, parity `None`/`Odd`/`Even`, stop bits `One`/`Two`; `readBufferSize > 0`. Companion RPCs `uart/configure|write|read|available|clear|close`; writes/reads chunked at 64 bytes, empty write sends one call, read length `0` requires empty result, short/empty reads stop, oversized/negative results raise `BridgeProtocolException`/validation errors, `available` rejects negative counts, `clear`/`close` require `true`. `DataReceived` polls only while open with a subscriber; `BufferOverrun` drops oldest and raises event (handler exceptions swallowed). Mutually exclusive with `D0`/`D1` GPIO use and concurrent UART sessions (`PlatformNotSupportedException`/`InvalidOperationException`, explicit no-`/dev/tty*`-fallback messages). Live framing/write/read/available/clear/close and `1011`/`1002` errors verified; D0↔D1 loopback passed 11/11 for `115200 8N1` (34 bytes), 100-byte chunked, and `9600 7E2` (8 bytes); received bytes are masked to the configured data width because STM32/Zephyr can expose the 7-bit parity bit in bit 7. |
 | PWM `D3`/`D5`/`D6`/`D9`/`D11` | mock-tested; RPC live-verified; electrical output open | Verified overlay header set at fixed 500 Hz, 8-bit duty `0..255`. `D10` is rejected explicitly until the official pin-table/overlay (`PC6`/`PG2` LED-pin) discrepancy is reconciled; non-PWM pins are rejected before RPC. Live `D3` duty `128`/`255`/`0` accepted; `D4`/`D10` rejected with `1003`. Oscilloscope-level frequency/duty checks remain open. |
 | SPI | mock-tested; RPC path and D11↔D12 loopback live-verified; electrical/external checks open | Bus `0` only (`SPI`/`spi2`; D10 SS, D11 MOSI, D12 MISO, D13 SCK), modes `0..3`, positive speed, 64-byte chunking; `SPI1` is not exposed. Live: unconfigured transfer `1004`, bus `1` configure `1007`, bus `0` configure, empty/4-byte/65-byte chunked transfers, raw 65-byte transfer rejected `1002`; with D11↔D12 jumpered, bus `0` at 1 MHz passed 2/2 loopback checks (4-byte transfer `rx=A55A0180`, and an 80-byte chunked transfer matched). Electrical signal-integrity/external-device verification remains open. |
-| I2C | mock-tested; configure/validation live-verified; device transfer hardware-open | Buses `0` (`Wire`/header), `1` (`Wire1`/Qwiic), `2` (`Wire2`); 7-bit addresses, Standard/Fast/FastPlus validation, 64-byte chunked write/read/exchange. Live: bus 3 configure `1007`, unconfigured bus 0 write `1005`, bus 1 configure at 100 kHz; relay `0x11` read/write/exchange returned `1005` and a 1..127 scan on buses 1/0/2 found zero ACK addresses. |
+| I2C | mock-tested; configure/validation and device transfer/relay live-verified | Buses `0` (`Wire`/header), `1` (`Wire1`/Qwiic), `2` (`Wire2`); 7-bit addresses, Standard/Fast/FastPlus validation, 64-byte chunked write/read/exchange. Live: bus 3 configure `1007`, unconfigured bus 0 write `1005`, bus 1 configure at 100 kHz; initial relay `0x11` calls returned `1005` with zero ACK addresses, but after reseating the Qwiic cable the bus 1 scan found `0x11`, firmware `1` was read, relay register writes succeeded, and the full relay + matrix sample cycled relays `1`-`4` with observed relay switching and matrix digits `1`-`4` (buses 0/2 scan had no ACK addresses). |
 | MCU RGB LEDs | mock-tested; RPC live-probed; visual sweep live-verified (brightness/boot state open) | 12 channels `Pins.McLed1Red`..`Pins.McLed4Blue` (`McLedPin` with `LedIndex`, `Channel`, `ActiveLow => true`, `Color` Red/Green/Blue) backed only by `mcled/write` (index `0..3`, channel `0..2`). `McLedOutputPort` maps logical `State = true` to active-low ON (pin low) and `false` to OFF; construction sends initial state; each setter sends one synchronous RPC. Unsupported PWM/brightness APIs throw explicit platform errors; no sysfs/gpiod fallback. Live `(0,0,true)`/`(3,2,false)` true and invalid index/channel `1002`; slow visual sweep observed all four RGB LEDs cycle red/green/blue one channel at a time then all off, confirming illumination, color grouping, and active-low on/off. Brightness/PWM capability and boot state remain open. |
 | LED matrix 8×13 | mock-tested; RPC path live-verified; visual sweep live-verified (orientation direction/intensity linearity open) | Binary 13-byte row-major LSB-first frame (`i = row * 13 + col`), direct `matrixWrite`, begun-state validation in sketch and wrapper for begin/frame/clear/end. V2 grayscale: `matrix/grayscale-bits` (`1..3`) and `matrix/grayscale-frame` (exact 104 pixel bytes, each `<= (1 << bits) - 1`); wrapper `MatrixGrayscaleClear` sends 104 zero bytes through `matrix/grayscale-frame`; grayscale config/state resets on begin/end/`1006`; unsupported bit depths/levels/lengths return explicit errors. Live RPC success for binary and grayscale frames/clears/end and error paths; live visual sweep showed uniform blue all-on, a visible brightness gradient on the 3-bit ramp, and an unlit panel after clear/end. Exact orientation direction and per-level intensity linearity remain open. |
 | Companion error behavior | mock-tested; live router/app error paths verified; timeout/disconnect live open | Router missing-method code `2`, timeout, disconnect, protocol mismatch, and application errors `1001`–`1012` propagate as bridge exceptions; no local gpiod/spidev/I2C/serial fallback. Live observed: invalid pin `1001`, invalid mode/address/oversized raw transfer `1002`, non-PWM `1003`, unconfigured SPI `1004`, I2C errors `1005`, matrix state `1006`, unsupported bus `1007`, DAC/UART/McLed error codes `1010`–`1012` paths (DAC hardware-enabled in this core; UART `1011` observed for unconfigured/closed, McLed invalid `1002`), RPClite malformed call `0xFD` (253), and 300-byte request rejected by router code `6` (`message size exceeds the limit`) with `info` succeeding afterward. Live timeout/disconnect, `1008`, and `1009` paths remain open. |
@@ -642,10 +643,10 @@ hardware-verified merely because mock tests pass.
   `meadow/ventunoq/v1` (16 V1 + 10 V2). On-device compile with
   `--profile default`, flash with `flash_sketch.cfg`, live V1 methods and error
   paths, the V2 DAC/UART/McLed/matrix-grayscale probe, the McLed/matrix visual
-  sweep, and internal SocketCAN loopback were verified on hardware on
-  2026-12-28/29/30. Successful I2C device transfer remains **hardware-open**:
-  relay `0x11` on bus `1` returned `1005` and the bus scan found zero ACK
-  addresses.
+  sweep, internal SocketCAN loopback, and I2C relay transfer/cycling were
+  verified on hardware on 2026-12-28/29/30. After reseating the Qwiic cable,
+  relay `0x11` on bus `1` responded with firmware version `1`, and the relay
+  sample cycled relays `1`-`4`.
 - **Companion wrapper:** `Meadow.Linux/Bridge/ArduinoVentunoQCompanion.cs` with
   V1 and V2 method constants, conversions (`DacRawToVoltage`/`DacVoltageToRaw`),
   sync/async APIs, and local validation. Existing `MatrixBegin`/`End`/`Frame`/
@@ -674,13 +675,13 @@ hardware-verified merely because mock tests pass.
   and its `howto/` guide; deploy script `deploy-ventunoq-relay-matrix.ps1`.
   Preserves Qwiic bus `1`, `0x11` relay address, hold-5 s parity, local
   `Meadow.* 1.0.0.0` + `4-ChannelSpdtRelay.dll 2.5.0.0` pairing, firmware
-  logging, and cleanup; the shared deploy/companion path is live-verified, but
-  the relay sample's live run failed initializing the relay at `0x11` with
-  `i2c/write` application error `1005` after Bridge `Available` and all four
-  digit frames loaded. It is **not** a successful relay cycling run. I2C bus `1`
-  at `0x11` should be checked physically (connection, power, cable, address,
-  Qwiic connector, pull-ups); the relay cycle and physical relay/visual checks
-  remain **hardware-open**.
+  logging, and cleanup. After reseating the Qwiic cable on 2026-12-30, the relay
+  sample ran to completion: firmware version `1` was read from `0x11` on bus `1`,
+  relays `1`-`4` switched on/off in order with matching matrix frames, the panel
+  showed digits `1`-`4`, and cleanup turned all relays off and cleared/ended the
+  matrix. An earlier 2026-12-28 run had failed at `0x11` with `1005` before the
+  cable reseat; physical relay switching and matrix digits are now observed,
+  while external relay contact continuity/load switching remains open.
 - **Deploy scripts:** require `-Device`, `-RemoteRoot`, and `-ContainerImage`;
   accept optional `-User`, `-IdentityFile`, `-ContainerDotnet` (default
   `dotnet`, validated by `Assert-SingleQuoteSafe`), and `-Dotnet`; require
@@ -876,11 +877,10 @@ behavior remains unverified.
 
 ## Open VENT-001/V2 implementation blockers
 
-1. Resolve the successful I2C device transfer/relay path: relay `0x11` on Qwiic
-   bus `1` returns `1005` and a 1..127 scan on buses `1`/`0`/`2` finds zero ACK
-   addresses; verify physical relay connection, power, cable, address, Qwiic
-   connector, and pull-ups, then rerun the relay sample before claiming relay
-   parity.
+1. Verify external relay contact continuity/load switching. The Qwiic relay
+   I2C path is now live-verified after physically reseating the cable: bus `1`
+   address `0x11` responds, firmware `1` is read, relays `1`-`4` switch with
+   matching matrix frames, and panel digits `1`-`4` were observed.
 2. Resolve the effective `remoteocd`/OpenOCD flash address and duplicate
    `boards.txt` entries (the direct `flash_sketch.cfg` flow at `0x8100000` is
    live-verified and was used for MCU reset/recovery).
@@ -889,8 +889,8 @@ behavior remains unverified.
    paths.
 4. Verify the Arduino App Lab/IDE-managed deployment flow. The root-container
    runtime path is verified live with a runtime-only .NET 8 container image and
-   the router socket/device-tree mounts for the LED matrix, relay (up to the
-   `1005` I2C failure), diagnostics, and harness; host `.NET` and stock App Lab
+   the router socket/device-tree mounts for the LED matrix, relay, diagnostics,
+   and harness; host `.NET` and stock App Lab
    Python image `.NET` availability remain unresolved.
 5. Resolve the VENTUNO Q PWM header pin set and `D10`/`PC6`/`PG2` LED-pin
    conflicts.
@@ -913,8 +913,9 @@ behavior remains unverified.
 9. Verify remaining visual details: McLed brightness/PWM capability and boot
    state (illumination/color grouping/active-low on/off were observed in the
    slow sweep); LED matrix orientation direction and per-level intensity
-   linearity (uniform all-on, gradient, and clear/off were observed); relay
-   contacts and indicators remain unverified.
+   linearity (uniform all-on, gradient, and clear/off were observed); external
+   relay contact continuity/load switching remains unverified beyond the
+   observed relay switching and matrix digits `1`-`4`.
 10. Verify CAN-FD external bus behavior: internal SocketCAN loopback passed
     17/17 with classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75,
     then `can0` was restored to `DOWN`/`STOPPED`; transceiver/two-node traffic
