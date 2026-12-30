@@ -113,10 +113,12 @@ timeout/disconnect and `1008`/`1009` live paths; the Arduino App Lab/IDE-managed
 deployment flow; calibrated DAC voltage (DMM/scope) rather than ADC readback;
 remaining visual details (matrix orientation direction and per-level intensity
 linearity, McLed brightness/PWM capability and boot state, and relay contacts/
-indicators); physical Linux user-button press/release, edge, and debounce
-behavior (the kernel `gpio-keys` driver owns `gpiochip2` lines `79` and `69`;
-live gpiod access was verified to fail explicitly as busy, while the kernel
-input event node is the observation path); the complete 40-pin HAT mapping; and
+indicators); physical Linux user-button press/release is verified via
+`/dev/input/event0` (`KEY_HOME` value `1` then `0` about 1.33 s later), while
+gpiod edge/debounce remains blocked by kernel ownership (the kernel `gpio-keys`
+driver owns `gpiochip2` lines `79` and `69`; live gpiod access was verified to
+fail explicitly as busy, and the 60 ms debounce is device-tree-configured rather
+than separately measured); the complete 40-pin HAT mapping; and
 CAN external transceiver/two-node tests (the internal SocketCAN loopback path
 passed 17/17 and `can0` was restored to `DOWN`/`STOPPED`). Unless explicitly
 noted, implemented rows in the support matrix are mock-tested and not yet
@@ -473,9 +475,12 @@ permission changes.
   explicit `PlatformNotSupportedException` naming `gpio-keys`/`Home Key` because
   libgpiod reports the kernel-owned line busy. `/dev/input/event0` (`gpio-keys`
   keyboard, key code `0x66`) is readable by the `input` group and is the kernel
-  input observation path. **Physical press/release/edge/debounce behavior
-  remains open**; direct gpiod access is verified unavailable while the kernel
-  driver owns the line.
+  input observation path. A live physical press/release produced
+  `EV_KEY code=102 (KEY_HOME) value=1` then `value=0` about 1.33 s later,
+  verifying physical press/release. Edge/debounce through `UserButtonInputPort`
+  remains blocked by kernel ownership; the 60 ms debounce is
+  device-tree-configured and not separately measured. Direct gpiod access is
+  verified unavailable while the kernel driver owns the line.
 
 #### 6.2 Linux onboard RGB LEDs
 
@@ -596,7 +601,7 @@ hardware-verified merely because mock tests pass.
 | Device info / platform selection | Linux MPU/platform | mock-tested; live-verified | `ArduinoVentunoQDeviceInfo` reports `MeadowPlatform.EmbeddedLinux` and model `Arduino Ventuno Q`; `MeadowOS` has a distinct `Meadow.ArduinoVentunoQ` case, leaving UNO Q selection unchanged. Diagnostics logged model, OS `24.04.5 LTS (Noble Numbat)`, `Platform: EmbeddedLinux`, capabilities, and pin count. |
 | `Device.Capabilities` | Linux MPU/platform | mock-tested; live-verified | Exact model surface: `AnalogCapabilities(false, null)`, `NetworkCapabilities(hasWifi: true, hasEthernet: true)`, `StorageCapabilities(true)`. `NetworkCapabilities` has only `HasEthernet`/`HasWiFi`; there are no Bluetooth/MCU/CAN/DAC/PWM capability properties. Bluetooth (`hci0`, HCI/LMP 5.3) is documented separately and not advertised through `Device.Capabilities`. `hasEthernet` reflects the verified 2.5 GbE interface hardware even though `end0` currently has no link carrier. Diagnostics reported `Wi-Fi=True, Ethernet=True, Analog=False, Storage=True`. |
 | Linux onboard RGB LEDs | Linux MPU (PCA9635 LED class) | mock-tested; live-verified (physical appearance open) | 12 pins `Pins.Led1Red`–`Pins.Led4Blue` mapped to `pca963x:red`, `green`, `blue` and `_1`..`_3`, each `max_brightness=255`. `LedOutputPort.State = true` writes `255`, `false` writes `0`, and writing `false` while a non-`none` kernel trigger is active throws `InvalidOperationException`. Diagnostics logged all 12 channels and toggled true/false with state readback; physical LED appearance is still a visual check. |
-| Linux user button | Linux MPU (gpiod) | mock-tested; live busy-path verified; physical press/release open | `Pins.UserButton` = `UserButtonPin` on `gpiochip2` line 79 (`Home Key`, active-low per device tree); `UserButtonInputPort` reports logical `State = !raw` (raw low = pressed/`true`), uses lazy libgpiod only on line 79, validates resistor modes, and throws explicit `PlatformNotSupportedException` when libgpiod is missing/inaccessible or the line is busy. Interrupt/edge/debounce/bi-directional modes are explicitly unsupported (`gpio-keys`/`Home Key` messages). Live: identity resolved and `CreateDigitalInputPort(UserButton)` failed with the explicit busy/`gpio-keys` error while the kernel driver owns lines 79/69; `/dev/input/event0` (`gpio-keys`, key code `0x66`) is readable via the `input` group and is the observation path. Physical press/release/edge/debounce remain open. |
+| Linux user button | Linux MPU (gpiod) | mock-tested; live busy-path and event0 press/release verified; gpiod edge/debounce blocked | `Pins.UserButton` = `UserButtonPin` on `gpiochip2` line 79 (`Home Key`, active-low per device tree); `UserButtonInputPort` reports logical `State = !raw` (raw low = pressed/`true`), uses lazy libgpiod only on line 79, validates resistor modes, and throws explicit `PlatformNotSupportedException` when libgpiod is missing/inaccessible or the line is busy. Interrupt/edge/debounce/bi-directional modes are explicitly unsupported (`gpio-keys`/`Home Key` messages). Live: identity resolved and `CreateDigitalInputPort(UserButton)` failed with the explicit busy/`gpio-keys` error while the kernel driver owns lines 79/69; `/dev/input/event0` (`gpio-keys`, key code `0x66`) is readable via the `input` group and is the observation path; a physical press/release produced `EV_KEY code=102 (KEY_HOME) value=1` then `value=0` about 1.33 s later. Edge/debounce through the gpiod port remains blocked by kernel ownership; the 60 ms debounce is device-tree-configured and not separately measured. |
 | 40-pin HAT header | Linux MPU (reserved/unverified) | unsupported/guarded; mock-tested | `HatHeader` reports 40 pins, `MappingVerified == false`, and Bluetooth UART conflict pins `8`, `10`, `11`, `36`. `TryGetPin` always returns `false` for `1..40` (throws outside); `ValidateFunction` throws explicit `PlatformNotSupportedException` messages for Bluetooth conflicts or unverified mapping with no guessed offsets/bus nodes; HAT-style pin names route through `ValidateFunction` and fail explicitly. Full pin/controller mapping remains open. |
 | Linux path guards | Linux MPU/platform | mock-tested; live-verified | General Linux GPIO, interrupts, bi-directional ports, counters, and signal analyzers are rejected; local Linux I2C/SPI overloads are rejected before opening `/dev`; analog/PWM on LED pins are rejected. Direct serial creation for `/dev/ttySTM0` throws `PlatformNotSupportedException`, and serial discovery filters the resolved reserved node. Unsupported modes on the user button/McLed/HAT pins throw explicit errors. Diagnostics reported all unsupported-path checks as PASS, including the reserved `/dev/ttySTM0` rejection. |
 | Internal Linux buses | Reserved | reserved | `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` are `root:root 0600`; there is no host `/dev/spidev*`; they are not exposed as Arduino headers or Qwiic. |
@@ -837,8 +842,11 @@ hardware-verified merely because mock tests pass.
   line 69 Sleep Button), so live gpiod requests return busy with the explicit
   `PlatformNotSupportedException` naming `gpio-keys`/`Home Key` (verified live
   2026-12-30). `/dev/input/event0` (`gpio-keys`, key code `0x66`) is readable by
-  the `input` group and is the kernel input observation path; physical
-  press/release/edge/debounce remain hardware-open.
+  the `input` group and is the kernel input observation path. A live physical
+  press/release produced `EV_KEY code=102 (KEY_HOME) value=1` then `value=0`
+  about 1.33 s later; gpiod edge/debounce remains blocked by kernel ownership
+  and the 60 ms debounce is device-tree-configured rather than separately
+  measured.
 
 ### V2 capability validation and OS-managed documentation
 
@@ -886,12 +894,15 @@ behavior remains unverified.
    Python image `.NET` availability remain unresolved.
 5. Resolve the VENTUNO Q PWM header pin set and `D10`/`PC6`/`PG2` LED-pin
    conflicts.
-6. Verify physical Linux user-button press/release/edge/debounce using the
-   readable `/dev/input/event0` (`gpio-keys`) path; the kernel `gpio-keys` driver
-   owns `gpiochip2` line 79 (`Home Key`, active-low, `linux,code 0x66`, 60 ms
-   debounce, wakeup) and line 69 (`Sleep Button`, `linux,code 0x8e`). Live gpiod
-   access was verified to fail explicitly as busy (`gpioget` also reports busy);
-   the implementation treats line 79 as active-low per device tree.
+6. Verify Linux user-button edge/debounce behavior beyond the physically
+   verified press/release through the readable `/dev/input/event0` (`gpio-keys`)
+   path; the kernel `gpio-keys` driver owns `gpiochip2` line 79 (`Home Key`,
+   active-low, `linux,code 0x66`, 60 ms debounce, wakeup) and line 69 (`Sleep
+   Button`, `linux,code 0x8e`). Live gpiod access was verified to fail explicitly
+   as busy (`gpioget` also reports busy); a physical press/release produced
+   `EV_KEY code=102 (KEY_HOME) value=1` then `value=0` about 1.33 s later; the
+   implementation treats line 79 as active-low per device tree, and the 60 ms
+   debounce is device-tree-configured and not separately measured.
 7. Discover the complete 40-pin HAT pin/controller map and Bluetooth UART
    conflict mapping; keep `HatHeader` APIs explicit unsupported/conflict errors
    until verified.
