@@ -5,6 +5,7 @@ using Xunit;
 
 namespace M4L.Unit.Tests;
 
+[Collection("DeviceTreeEnvironment")]
 public class ArduinoUnoQBoardTests
 {
     [Fact]

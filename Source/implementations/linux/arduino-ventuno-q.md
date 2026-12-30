@@ -9,19 +9,20 @@ matrix and relay+matrix samples, deploy scripts, and mock-transport tests are
 implemented. Phase 2 (`VENT-101`..`VENT-109`) added the V2 MCU DAC, MCU UART,
 MCU RGB LEDs, matrix grayscale, Linux user button, 40-pin HAT guards, SocketCAN
 transport, capability validation, and documentation updates under the same
-separate `meadow/ventunoq/v1` protocol namespace. A Linux MPU-side USB camera
-capture path (`LinuxUsbPhotoCamera : IPhotoCamera` using V4L2 P/Invoke and the
-`ArduinoVentunoQUsbCamera` sample) is implemented without MCU/Bridge RPCs or
+separate `meadow/ventunoq/v1` protocol namespace. Linux MPU-side USB camera
+photo capture (`LinuxUsbPhotoCamera : IPhotoCamera`) and Motion JPEG AVI video
+recording (`LinuxUsbVideoCamera`/`MjpegAviWriter`) paths use V4L2 P/Invoke and
+the `ArduinoVentunoQUsbCamera` sample, without MCU/Bridge RPCs or
 `Meadow.Contracts` changes. As of 2026-12-30, `Meadow.Linux` builds with
 `-warnaserror` (0 warnings / 0 errors), and the Linux unit suite reports
-**487 passed / 0 failed / 0 skipped**; the V2 companion sketch compiled with
+**524 passed / 0 failed / 0 skipped**; the V2 companion sketch compiled with
 `arduino-cli compile --profile default` (latest 150,900 bytes flash / 14%,
 57,368 bytes RAM / 21% after the 7-bit UART parity-mask fix) and flashed
 cleanly via OpenOCD `flash_sketch.cfg`.
 
 Live hardware evidence recorded on 2026-12-28 (V1) and 2026-12-29/30 (V2
 probe, UART loopback, visual sweep, relay cycle, SocketCAN loopback, and USB
-camera capture):
+camera photo/video capture):
 
 - The full LED matrix sample deployment flow was verified end-to-end: publishing/
   staging, companion compilation with `--profile default`, OpenOCD flashing via
@@ -110,23 +111,40 @@ camera capture):
   `/gpio-keys/sleep-button` is label `Sleep Button`, `linux,code 0x8e`,
   gpiochip2 pin 69, active-high, wakeup. `/proc/bus/input/devices` shows the
   `gpio-keys` keyboard (`event0`).
-- Live USB camera capture (2026-12-30): an attached USB UVC camera is bound to
-  `uvcvideo`, with capture node `/dev/video0` and metadata node `/dev/video1`
-  (also reachable through `/dev/v4l/by-id` on the host). `/dev/video32` and
-  `/dev/video33` are Qualcomm Iris VPU mem2mem codec nodes
+- Live USB camera photo/video capture (2026-12-30): an attached USB UVC camera
+  is bound to `uvcvideo`, with capture node `/dev/video0` and metadata node
+  `/dev/video1` (also reachable through `/dev/v4l/by-id` on the host).
+  `/dev/video32` and `/dev/video33` are Qualcomm Iris VPU mem2mem codec nodes
   (`msm_vidc_v4l2`, `qcom,qcs8300-iris`), not cameras. The Meadow
-  `LinuxUsbPhotoCamera` implementation and `ArduinoVentunoQUsbCamera` sample
-  ran in a root .NET 8 runtime container with
-  `--device /dev/video0:/dev/video0:rwm` (no `--privileged`) and logged
+  `LinuxUsbPhotoCamera`/`LinuxUsbVideoCamera` implementations and
+  `ArduinoVentunoQUsbCamera` sample ran in a root .NET 8 runtime container with
+  `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). Photo mode logged
   `Captured 1280x720 MJPG frame (49949 bytes JPEG)` / `Saved capture to
-  /output/capture.jpg` with exit code `0`. The retrieved file was a valid
-  1280x720 JPEG decoded on the host, and visual inspection showed a real dim
-  indoor scene with a bright window/blinds background and dark foreground
-  (exposure/camera controls were not tuned). Explicit error paths were also
-  live-verified: a missing device node (`/dev/video99`) produced
-  `FileNotFoundException` and exit code `1`, and the `/dev/video1` metadata
-  node produced `NotSupportedException` (capabilities `0x04A00000`, not a video
-  capture device) and exit code `1`.
+  /output/capture.jpg` with exit code `0`; the retrieved file was a valid
+  1280x720 JPEG decoded on the host and visually checked as a real indoor scene
+  with a bright window and foreground objects (exposure/camera controls were
+  not tuned). Video mode recorded 3 seconds at 1280x720/30 fps and logged
+  `Recorded 90 frames at 1280x720 MJPG (30 fps, 3s playback, 10825888 bytes
+  AVI)` / `Saved recording to /output/capture.avi` with exit code `0`; the
+  retrieved AVI was verified with `ffprobe` as `avi`, `mjpeg`/`MJPG`,
+  1280x720, `r_frame_rate=30/1`, `nb_frames=90`, `duration=3.000000`, and
+  `ffmpeg -v error -i <file> -f null -` decoded all frames with no errors. A
+  1-second/15 fps recording logged 15 frames at 15 fps (1,652,798 bytes AVI),
+  exited `0`, and was verified by `ffprobe` as `15/1` with 15 frames and
+  `duration=1.000000` plus a clean `ffmpeg` decode. A 1-second recording
+  requested at 24 fps negotiated 25 fps through `VIDIOC_S_PARM` (25 frames,
+  2,960,134 bytes AVI; `ffprobe` `25/1`, 25 frames, `duration=1.000000`;
+  clean `ffmpeg` decode), confirming driver-side frame-rate negotiation.
+  Cancellation was live-verified with a temporary harness using the public
+  `LinuxUsbVideoCamera` API: a 5-second/30 fps request canceled after 2 seconds
+  propagated `OperationCanceledException` and finalized a 5,485,528-byte
+  partial AVI (`ffprobe` 1280x720 MJPG, `30/1`, 46 frames,
+  `duration=1.533333`; clean `ffmpeg` decode). Post-refactor photo
+  regression logged a 1280x720 MJPG frame (`121331 bytes JPEG`) with exit `0`.
+  Explicit error paths were live-verified in both modes: a missing device node
+  (`/dev/video99`) produced `FileNotFoundException` and exit code `1`, and the
+  `/dev/video1` metadata node produced `NotSupportedException` (capabilities
+  `0x04A00000`, not a video capture device) and exit code `1`.
 
 The remaining hardware-verification blockers are: SPI electrical/external
 protocol checks beyond the verified D11↔D12 loopback and ADC/PWM electrical calibration;
@@ -143,8 +161,9 @@ than separately measured); the complete 40-pin HAT mapping; and
 CAN external transceiver/two-node tests (the internal SocketCAN loopback path
 passed 17/17 and `can0` was restored to `DOWN`/`STOPPED`); and USB camera
 follow-ups (MJPEG/JPEG only with no YUYV conversion, no camera-control/exposure
-tuning, single still frame per run, and App Lab camera device passthrough not
-yet verified). Unless explicitly noted, implemented rows in the support matrix
+tuning, Motion JPEG AVI only without audio or transcoding, one clip per run,
+and App Lab camera device passthrough not yet verified). Unless explicitly
+noted, implemented rows in the support matrix
 are mock-tested and not yet live-verified beyond the cited facts and live
 evidence above. See
 [`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md) for task-level acceptance status.
@@ -589,9 +608,14 @@ until the mapping is verified.
   `/dev/v4l/by-id` and `/dev/v4l/by-path` symlinks to `/dev/video0`. The camera
   advertises MJPEG (including 1280x720 and other modes up to 4656x3496) and
   YUY2 (640x480, 320x240). Meadow captures MJPEG frames unchanged as JPEG via
-  `LinuxUsbPhotoCamera` (V4L2 P/Invoke, no GStreamer/FFmpeg/`v4l2-ctl` or other
-  auxiliary tool, no MCU/Bridge RPC); raw YUYV is rejected explicitly. The
-  camera remains an OS-managed MPU/USB resource, not an MCU peripheral or a
+  `LinuxUsbPhotoCamera` and records MJPEG frames into Motion JPEG AVI via
+  `LinuxUsbVideoCamera`/`MjpegAviWriter` (V4L2 P/Invoke, no
+  GStreamer/FFmpeg/`v4l2-ctl` or other auxiliary tool, no MCU/Bridge RPC); raw
+  YUYV is rejected explicitly. Video mode negotiated 30 fps, 15 fps, and
+  25 fps from a 24 fps request with `VIDIOC_S_PARM`, produced valid AVI files
+  verified by `ffprobe`/`ffmpeg`, and a canceled recording finalized a decodable
+  partial AVI.
+  The camera remains an OS-managed MPU/USB resource, not an MCU peripheral or a
   `Device.Capabilities` entry; container access requires an explicit
   `--device` mapping.
 
@@ -671,8 +695,8 @@ hardware-verified merely because mock tests pass.
 | Internal Linux buses | Reserved | reserved | `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` are `root:root 0600`; there is no host `/dev/spidev*`; they are not exposed as Arduino headers or Qwiic. |
 | Wire vs SPI controller mapping | MCU Bridge + verified mapping | verified + mock-tested | `Wire` = `i2c4` (D20 SCL/D21 SDA), `Wire1` = `i2c3` Qwiic, `Wire2` = `i2c2`; header `SPI` = `spi2` bus 0 (D10–D13). `SPI1`/`spi3` is not exposed. Live `i2c/configure` accepted buses 0-2 and rejected bus 3 (`1007`); live `spi/configure` accepted bus 0 and rejected bus 1 (`1007`). |
 | SocketCAN transport | Linux MPU (SocketCAN) | mock-tested; internal SocketCAN loopback live-verified (17/17); external transceiver/two-node open | `ArduinoVentunoQ : ICanController` implements `CreateCanBus(CanBitrate, int busNumber)` over `LinuxSocketCanTransport`/`LinuxSocketCanSocket`. Discovery scans sysfs `type == 280`, sorts by ifindex/name, requires up/MTU (`CanFdMtu = 72`, `ClassicCanMtu = 16`), enables error reporting, and maps errno to explicit exceptions. `SocketCanBus` (from sibling `Meadow.Contracts` interfaces) supports standard/extended data/RTR frames, classic `0..8` bytes, CAN-FD up to `64` bytes when `Can_FD`/FD-enabled, 32 software acceptance filters, 1024-frame receive queue, `BusError` events with swallowed handler exceptions, idempotent dispose, and post-dispose `ObjectDisposedException`. No MCU GPIO bit-bang fallback. Live internal loopback with `can0` at classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75 (`fd on loopback on`) passed 17/17 checks (bus mapping, classic standard/extended/RTR echo, CAN-FD 64-byte echo, classic frame on FD bus, filter accept/reject, `BitRate` classic/FD toggle, dispose lifecycle); `can0` was restored to `DOWN`/`STOPPED`, loopback/FD off, MTU 16. External transceiver/two-node traffic remains open. |
-| USB camera capture | Linux MPU/USB (V4L2/`uvcvideo`) | mock-tested; live-verified (MJPEG/JPEG only; camera controls open) | `LinuxUsbPhotoCamera : IPhotoCamera` reuses sibling `Meadow.Contracts` `IPhotoCamera` unchanged and captures via V4L2 streaming `open`/`ioctl`/`mmap`/`poll` P/Invoke (no auxiliary GStreamer/FFmpeg/`v4l2-ctl` tool, no MCU/Bridge RPC, no `Device.Capabilities` change). Enumerates formats, requires capture+streaming and `MJPG`/`JPEG` (explicit `NotSupportedException` for YUYV-only or non-capture nodes), validates SOI/EOI and trims trailing padding. Explicit missing-device (`FileNotFoundException`), permission (`UnauthorizedAccessException`), busy/timeout/ioctl (`IOException`/`TimeoutException`), and malformed-JPEG (`InvalidDataException`) errors. 21 unit tests cover constructor validation and JPEG payload extraction. Live 2026-12-30: `/dev/video0` captured 1280x720 MJPG -> 49,949-byte JPEG (valid 1280x720 JPEG, dim indoor scene with window/blinds observed); `/dev/video99` missing-node and `/dev/video1` metadata-node errors verified. Container access requires explicit `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). |
-| OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, Iris VPU video nodes (`/dev/video32`/`33`), USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features (USB UVC camera capture is the separate `LinuxUsbPhotoCamera` MPU path above; `/dev/video1` is camera metadata). SSID/MAC/address omitted. |
+| USB camera capture and video | Linux MPU/USB (V4L2/`uvcvideo`) | mock-tested; live-verified (MJPEG/JPEG only; camera controls open) | Shared `UsbV4l2JpegStream` handles V4L2 streaming `open`/`ioctl`/`mmap`/`poll`/`munmap`/`close` P/Invoke with no auxiliary GStreamer/FFmpeg/`v4l2-ctl` tool, no MCU/Bridge RPC, and no `Device.Capabilities` change: `LinuxUsbPhotoCamera : IPhotoCamera` reuses sibling `Meadow.Contracts` `IPhotoCamera` unchanged for still JPEG, while `LinuxUsbVideoCamera` and `MjpegAviWriter` record Motion JPEG AVI (rational `dwRate`/`dwScale`, `VIDIOC_S_PARM` frame-rate negotiation with requested-rate fallback for `EINVAL`/`ENOTTY`, `00dc` frames, `idx1` index, partial-AVI finalization on cancellation/errors, 4 GB RIFF guard) and return `LinuxUsbVideoRecording`. Both enumerate formats, require capture+streaming and `MJPG`/`JPEG` (explicit `NotSupportedException` for YUYV-only or non-capture nodes), validate SOI/EOI and trim trailing padding. Explicit missing-device (`FileNotFoundException`), permission (`UnauthorizedAccessException`), busy/timeout/ioctl (`IOException`/`TimeoutException`), malformed-JPEG (`InvalidDataException`), and argument/AVI errors. 58 unit tests total (21 photo, 37 video). Live 2026-12-30: `/dev/video0` captured 1280x720 MJPG -> 49,949-byte JPEG (and post-refactor 121,331-byte JPEG) with valid 1280x720 decoding/visual check; 3 s/30 fps video -> 90 frames, 10,825,888-byte AVI (`ffprobe` `30/1`, `duration=3.000000`, clean `ffmpeg` decode); 1 s/15 fps -> 15 frames, 1,652,798-byte AVI (`ffprobe` `15/1`, `duration=1.000000`, clean decode); a 24 fps request negotiated 25 fps (25 frames, 2,960,134-byte AVI; `ffprobe` `25/1`, `duration=1.000000`, clean decode); a 5 s/30 fps request canceled after 2 s via a temporary public-API harness finalized a decodable 5,485,528-byte partial AVI (46 frames, 1.533333 s); `/dev/video99` missing-node and `/dev/video1` metadata-node errors verified in photo and video modes. The requested-rate fallback for drivers rejecting `VIDIOC_S_PARM` is implemented but not live-exercised. Container access requires explicit `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). |
+| OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, Iris VPU video nodes (`/dev/video32`/`33`), USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features (USB UVC camera photo/video are the separate `LinuxUsbPhotoCamera`/`LinuxUsbVideoCamera` MPU paths above; `/dev/video1` is camera metadata). SSID/MAC/address omitted. |
 
 ### Bridge availability and pinout
 
@@ -749,19 +773,30 @@ hardware-verified merely because mock tests pass.
   started from the release path with the same Bridge/fireworks logs before
   being stopped.
 - **USB camera sample:** [`samples/ArduinoVentunoQUsbCamera/`](samples/ArduinoVentunoQUsbCamera/README.md)
-  with `deploy-ventunoq-usb-camera.ps1`. It reads
+  with `deploy-ventunoq-usb-camera.ps1`. It reads `MEADOW_CAMERA_MODE`
+  (`photo`/`video`, default `photo`),
   `MEADOW_CAMERA_DEVICE`/`MEADOW_CAMERA_OUTPUT`/`MEADOW_CAMERA_WIDTH`/`MEADOW_CAMERA_HEIGHT`
-  (defaults `/dev/video0`, `/tmp/ventunoq-camera.jpg`, `1280`, `720`), captures a
-  still JPEG through `LinuxUsbPhotoCamera`, writes it, and exits `1` with an
-  explicit error on failure. The deploy script requires `-Device`,
-  `-RemoteRoot`, and `-ContainerImage`, accepts optional `-CameraDevice`,
-  `-Width`, `-Height`, `-LocalOutputFile`, `-ContainerDotnet`, `-User`,
+  (defaults `/dev/video0`, `/tmp/ventunoq-camera.jpg` or
+  `/tmp/ventunoq-camera.avi`, `1280`, `720`), plus video
+  `MEADOW_CAMERA_FPS`/`MEADOW_CAMERA_DURATION_SECONDS` (defaults `30`, `3`).
+  Photo mode captures a still JPEG through `LinuxUsbPhotoCamera`; video mode
+  records a Motion JPEG AVI through `LinuxUsbVideoCamera`; either exits `1` with
+  an explicit error on failure. The deploy script requires `-Device`,
+  `-RemoteRoot`, and `-ContainerImage`, accepts optional `-Mode`,
+  `-CameraDevice`, `-Width`, `-Height`, `-DurationSeconds`,
+  `-FramesPerSecond`, `-LocalOutputFile`, `-ContainerDotnet`, `-User`,
   `-IdentityFile`, `-Dotnet`, and `-CleanRemote`, validates single-quote-safe
   parameters, and mounts the camera node with
   `--device <node>:<node>:rwm` plus the device-tree/router/app/output mounts
   (no `--privileged`, no host .NET/`ip`/ARM64 library mounts). Live 2026-12-30:
-  captured a valid 1280x720 MJPEG-derived JPEG (49,949 bytes) on hardware and
-  verified explicit missing-device and metadata-node error paths.
+  captured valid 1280x720 MJPEG-derived JPEGs (49,949 and 121,331 bytes),
+  recorded and validated a 3 s/30 fps 90-frame 10,825,888-byte AVI and a 1 s/15
+  fps 15-frame 1,652,798-byte AVI (`ffprobe`/`ffmpeg`), negotiated 25 fps from
+  a 24 fps request (25 frames, 2,960,134-byte AVI, `ffprobe` `25/1`,
+  `duration=1.000000`, clean decode), finalized a decodable 5,485,528-byte
+  partial AVI (46 frames, 1.533333 s) when a 2 s cancellation interrupted a
+  5 s/30 fps request via the public API, and verified explicit missing-device
+  and metadata-node error paths in both modes.
 - **Relay + matrix sample:** [`samples/ArduinoVentunoQRelayMatrix/`](samples/ArduinoVentunoQRelayMatrix/README.md)
   and its `howto/` guide; deploy script `deploy-ventunoq-relay-matrix.ps1`.
   Preserves Qwiic bus `1`, `0x11` relay address, hold-5 s parity, local
@@ -785,9 +820,13 @@ hardware-verified merely because mock tests pass.
   `--entrypoint` is `-ContainerDotnet` and the image is `-ContainerImage`. No
   `--privileged` flag or host `.NET`/`ip`/ARM64 library mounts are used. The
   USB camera deploy script follows the same parameter/safety pattern, adds the
-  output-directory mount and an explicit
+  output-directory mount, `-Mode photo|video` (default `photo`),
+  `-DurationSeconds` (`1..3600`, default `3`), `-FramesPerSecond` (`1..240`,
+  default `30`), and an explicit
   `--device <camera-node>:<camera-node>:rwm` mapping (default `/dev/video0`,
-  configurable with `-CameraDevice`), and has no sketch-deployment step. Sketch
+  configurable with `-CameraDevice`), with a `DurationSeconds + 60`s video run
+  timeout and no sketch-deployment step. It verifies the local JPEG SOI marker
+  for photo output and the RIFF/AVI header for video output. Sketch
   flashing invokes the installed `flash_sketch.cfg` directly with the verified
   variant/FQBN; the direct flash flow was verified live, and the same OpenOCD
   `flash_sketch.cfg` flash/reset recovered an unresponsive MCU/companion
@@ -961,35 +1000,52 @@ hardware-verified merely because mock tests pass.
   HDMI/MIPI DSI, camera/media, audio, NVMe/storage, Linux services/permissions,
   App Lab container conventions) are documented as OS-managed and outside the
   Meadow hardware API; no unsupported Meadow APIs are advertised. USB UVC
-  camera still capture is additionally implemented as an explicit MPU V4L2
-  path (`LinuxUsbPhotoCamera`) and sample without changing `Device.Capabilities`
-  or adding MCU/Bridge RPCs.
+  camera still capture and Motion JPEG AVI video recording are additionally
+  implemented as explicit MPU V4L2 paths (`LinuxUsbPhotoCamera`,
+  `LinuxUsbVideoCamera`) and sample without changing `Device.Capabilities` or
+  adding MCU/Bridge RPCs.
 
-## USB camera capture (Linux MPU V4L2)
+## USB camera capture and video recording (Linux MPU V4L2)
 
-- `Meadow.Linux/Hardware/Cameras/LinuxUsbPhotoCamera.cs` implements the
-  sibling `Meadow.Contracts` `IPhotoCamera` contract (`Task<byte[]>
-  CapturePhoto()`); no contract edits are needed and no Linux GStreamer, FFmpeg,
-  OpenCV, `v4l2-ctl`, or auxiliary capture tool is invoked.
-- The implementation opens the configured device path (default `/dev/video0`)
-  with `O_RDWR | O_NONBLOCK | O_CLOEXEC`, issues `VIDIOC_QUERYCAP`,
-  `VIDIOC_ENUM_FMT`, `VIDIOC_S_FMT`, `VIDIOC_REQBUFS`, `VIDIOC_QUERYBUF`,
-  `VIDIOC_QBUF`, `VIDIOC_STREAMON`, `poll`, `VIDIOC_DQBUF`, and
-  `VIDIOC_STREAMOFF`/`munmap`/`close` through libc P/Invoke. It requires a
-  capture+streaming device and an MJPEG (`MJPG`) or JPEG format; negotiated
-  dimensions/format and JPEG byte count are exposed as read-only properties.
-- MJPEG frames are returned as native JPEG bytes: the payload is checked for
-  SOI (`FF D8`) and the first EOI (`FF D9`), and trailing driver padding after
-  EOI is trimmed. Raw YUYV frames are not converted and are rejected with
-  explicit errors instead.
+- `UsbV4l2JpegStream` provides the shared V4L2 streaming session used by both
+  `LinuxUsbPhotoCamera` and `LinuxUsbVideoCamera`; it opens the configured
+  device path (default `/dev/video0`) with `O_RDWR | O_NONBLOCK | O_CLOEXEC`,
+  issues `VIDIOC_QUERYCAP`, `VIDIOC_ENUM_FMT`, `VIDIOC_S_FMT` (and
+  `VIDIOC_S_PARM` for video), `VIDIOC_REQBUFS`, `VIDIOC_QUERYBUF`,
+  `VIDIOC_QBUF`, `VIDIOC_STREAMON`, `poll`, `VIDIOC_DQBUF`, requeues buffers,
+  and cleans up with `VIDIOC_STREAMOFF`/`munmap`/`close` through libc P/Invoke.
+  No Linux GStreamer, FFmpeg, OpenCV, `v4l2-ctl`, or auxiliary capture tool is
+  invoked.
+- `LinuxUsbPhotoCamera : IPhotoCamera` implements the sibling
+  `Meadow.Contracts` contract (`Task<byte[]> CapturePhoto()`) with no contract
+  edits. It returns one native JPEG payload, exposes negotiated
+  width/height/format and byte count, and retains the existing public API.
+- `LinuxUsbVideoCamera` records a requested duration into a Motion JPEG AVI
+  file via `MjpegAviWriter` and returns a `LinuxUsbVideoRecording` result
+  (`OutputPath`, `Width`, `Height`, `PixelFormat`, `FrameCount`,
+  `FramesPerSecond`, `Duration`, `Bytes`). It requests the frame rate with
+  `VIDIOC_S_PARM`; if the driver returns `EINVAL`/`ENOTTY`, it falls back to
+  the requested rate as container metadata. The writer emits a RIFF AVI with
+  `vids`/`MJPG` stream headers, a 24-bit `BITMAPINFOHEADER`, rational
+  `dwRate`/`dwScale`, `00dc` frame chunks (even-byte padded), and an `idx1`
+  keyframe index. It uses the negotiated rational frame rate and computes the
+  target/playback frame count from the requested duration. Cancellation or
+  capture errors finalize the partial AVI before propagating; recordings over
+  the 4 GB RIFF limit fail explicitly.
+- Both paths require a capture+streaming V4L2 device and an MJPEG (`MJPG`) or
+  JPEG format (explicit `NotSupportedException` for YUYV-only or non-capture
+  nodes). MJPEG frames are validated for SOI (`FF D8`) and the first EOI
+  (`FF D9`), and trailing driver padding after EOI is trimmed. Raw YUYV frames
+  are not converted and are rejected with explicit errors instead.
 - Explicit failure paths: missing device (`FileNotFoundException` with
   container `--device` guidance), permission/operation-not-permitted
   (`UnauthorizedAccessException` with `video` group guidance), busy
   (`IOException`), non-capture metadata node / non-streaming device / no
   MJPEG-JPEG format / non-MJPEG negotiated format (`NotSupportedException`),
   ioctl/mmap/poll/dequeue failures (`IOException` with errno), 10-second frame
-  timeout (`TimeoutException`), and malformed JPEG payload
-  (`InvalidDataException`).
+  timeout (`TimeoutException`), malformed JPEG payload
+  (`InvalidDataException`), and video argument/AVI errors. 21 photo unit tests
+  and 37 video unit tests cover the pure logic and writer layout.
 - The camera is MPU/USB-owned: no MCU companion RPCs or Bridge changes are
   involved, and `Device.Capabilities` is unchanged. In containers the V4L2
   node must be granted explicitly (`--device /dev/video0:/dev/video0:rwm`),
@@ -1000,13 +1056,31 @@ hardware-verified merely because mock tests pass.
   mem2mem codec nodes, not cameras. Host `/dev/v4l/by-id`/`by-path` symlinks
   point at `/dev/video0`; inside containers those symlinks are visible only if
   mounted, so `MEADOW_CAMERA_DEVICE` accepts an explicit device path.
-- Limits/open checks: only MJPEG/JPEG still capture is implemented (no YUYV
-  conversion/encoding, PNG/BMP, video recording, multi-frame capture, or
-  camera control ioctls such as exposure/brightness/gain/focus); the captured
-  image uses default camera exposure and was dim; device-path resolution is
-  explicit rather than by-id auto-discovery; App Lab camera device passthrough
-  is not yet verified (the stock App Lab Python image lacks .NET, and the
-  verified direct container used `--device /dev/video0:/dev/video0:rwm`).
+- Live evidence (2026-12-30): 3 s/30 fps recording at 1280x720 produced 90
+  frames (10,825,888-byte AVI; `ffprobe` `mjpeg`/`MJPG`, `30/1`,
+  `duration=3.000000`; `ffmpeg` decoded all frames with no errors), 1 s/15 fps
+  produced 15 frames (1,652,798-byte AVI; `ffprobe` `15/1`,
+  `duration=1.000000`; clean decode), and a 1 s recording requested at 24 fps
+  negotiated 25 fps (25 frames, 2,960,134-byte AVI; `ffprobe` `25/1`,
+  `duration=1.000000`; clean decode), confirming `VIDIOC_S_PARM` negotiation.
+  A 5 s/30 fps request canceled after 2 s through a temporary public-API
+  harness propagated `OperationCanceledException` and finalized a
+  5,485,528-byte partial AVI (1280x720 MJPG, 46 frames, `duration=1.533333`;
+  clean decode). Photo mode produced valid 1280x720 JPEGs (49,949 bytes and
+  post-refactor 121,331 bytes) with visual checks; explicit `/dev/video99`
+  missing-node and `/dev/video1` metadata-node errors were verified in both
+  modes.
+- Limits/open checks: only MJPEG/JPEG capture is implemented (no YUYV
+  conversion/encoding or PNG/BMP output); video is Motion JPEG AVI only with no
+  audio, transcoding, or other containers, and one clip per run; the
+  requested-rate fallback for drivers that reject `VIDIOC_S_PARM` with
+  `EINVAL`/`ENOTTY` is implemented but was not live-exercised because this
+  camera's driver accepts `VIDIOC_S_PARM`; camera control ioctls
+  (exposure/brightness/gain/white-balance/focus) are not implemented, so
+  captures use camera/driver defaults; device-path resolution is explicit
+  rather than by-id auto-discovery; App Lab camera device passthrough is not
+  yet verified (the stock App Lab Python image lacks .NET, and the verified
+  direct container used `--device /dev/video0:/dev/video0:rwm`).
 
 ## Voltage-domain caveat
 
@@ -1061,10 +1135,12 @@ behavior remains unverified.
    then `can0` was restored to `DOWN`/`STOPPED`; transceiver/two-node traffic
    and external CAN frames remain open.
 10. USB camera follow-ups: evaluate YUYV -> RGB/JPEG conversion if raw formats
-    are required, camera control/exposure tuning for brighter captures,
-    multi-frame/video capture, by-id auto-resolution, and App Lab camera device
-    passthrough. MJPEG/JPEG still capture is live-verified, including explicit
-    missing-device and metadata-node errors; the captured image is dim.
+    are required; camera control/exposure tuning; audio/transcoded or other
+    video containers; multi-clip/streaming workflows; by-id auto-resolution;
+    and App Lab camera device passthrough. MJPEG/JPEG photo capture and Motion
+    JPEG AVI video recording are live-verified (including explicit
+    missing-device and metadata-node errors); captures use default camera
+    exposure.
 
 ## Related planning and reference files
 
@@ -1080,11 +1156,13 @@ behavior remains unverified.
   [`samples/ArduinoVentunoQFireworksMatrix/README.md`](samples/ArduinoVentunoQFireworksMatrix/README.md),
   and [`samples/ArduinoVentunoQUsbCamera/README.md`](samples/ArduinoVentunoQUsbCamera/README.md)
   - VENTUNO Q sample and deployment documentation (including `howto/` guides,
-  the fireworks `applab/` local-brick template, and the USB camera capture
+  the fireworks `applab/` local-brick template, and the USB camera photo/video
   sample/deploy script).
-- `Meadow.Linux/Hardware/Cameras/LinuxUsbPhotoCamera.cs` and
-  `tests/Meadow.Linux.Unit.Tests/LinuxUsbPhotoCameraTests.cs` — MPU V4L2 USB
-  camera capture implementation and unit tests.
+- `Meadow.Linux/Hardware/Cameras/LinuxUsbPhotoCamera.cs`,
+  `LinuxUsbVideoCamera.cs`, `UsbV4l2JpegStream.cs`, and `MjpegAviWriter.cs`
+  plus `tests/Meadow.Linux.Unit.Tests/LinuxUsbPhotoCameraTests.cs` and
+  `LinuxUsbVideoCameraTests.cs` — MPU V4L2 USB camera photo/video
+  implementations and unit tests.
 - [`samples/ArduinoVentunoQDiagnostics/`](samples/ArduinoVentunoQDiagnostics/)
   — VENTUNO Q diagnostics app.
 - `tests/Meadow.Linux.Unit.Tests/ArduinoVentunoQ*.cs` — VENTUNO Q board,
@@ -1095,8 +1173,9 @@ behavior remains unverified.
   `ArduinoVentunoQV2HatHeaderTests.cs` (12), and
   `ArduinoVentunoQV2SocketCanTests.cs` (16), with
   `ArduinoVentunoQV2TestFakes.cs`; `LinuxUsbPhotoCameraTests.cs` adds 21
-  camera tests (full Linux unit suite: 487 passed / 0 failed / 0 skipped;
-  `Meadow.Linux` build with `-warnaserror` 0 warnings / 0 errors).
+  camera tests and `LinuxUsbVideoCameraTests.cs` adds 37 video/AVI tests
+  (58 camera tests total; full Linux unit suite: 524 passed / 0 failed /
+  0 skipped; `Meadow.Linux` build with `-warnaserror` 0 warnings / 0 errors).
 - [`arduino-uno-q.md`](arduino-uno-q.md) — UNO Q platform/capability
   documentation used as a structural template only; its protocol and pin facts
   do not apply to VENTUNO Q.

@@ -9,12 +9,18 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ContainerImage,
     [string]$ContainerDotnet = 'dotnet',
+    [ValidateSet('photo', 'video')]
+    [string]$Mode = 'photo',
     [string]$CameraDevice = '/dev/video0',
     [ValidateRange(1, 8192)]
     [int]$Width = 1280,
     [ValidateRange(1, 8192)]
     [int]$Height = 720,
-    [string]$LocalOutputFile = 'ventunoq-camera.jpg',
+    [ValidateRange(1, 3600)]
+    [int]$DurationSeconds = 3,
+    [ValidateRange(1, 240)]
+    [int]$FramesPerSecond = 30,
+    [string]$LocalOutputFile = '',
     [string]$Dotnet = 'dotnet',
     [switch]$CleanRemote
 )
@@ -42,8 +48,9 @@ if ([string]::IsNullOrWhiteSpace($CameraDevice) -or -not $CameraDevice.StartsWit
     throw 'CameraDevice must be an absolute /dev/ path to the V4L2 capture node (for example /dev/video0).'
 }
 
+$Mode = $Mode.ToLowerInvariant()
 if ([string]::IsNullOrWhiteSpace($LocalOutputFile)) {
-    throw 'LocalOutputFile must not be empty.'
+    $LocalOutputFile = if ($Mode -eq 'video') { 'ventunoq-camera.avi' } else { 'ventunoq-camera.jpg' }
 }
 
 function Assert-SingleQuoteSafe {
@@ -117,8 +124,10 @@ $sshTarget = if ([string]::IsNullOrWhiteSpace($User)) { $Device } else { "$User@
 $remoteRootPath = $RemoteRoot.TrimEnd('/')
 $appRemoteDir = "$remoteRootPath/usb-camera"
 $remoteOutputDir = "$remoteRootPath/usb-camera-output"
-$remoteOutputFile = "$remoteOutputDir/capture.jpg"
+$remoteOutputFileName = if ($Mode -eq 'video') { 'capture.avi' } else { 'capture.jpg' }
+$remoteOutputFile = "$remoteOutputDir/$remoteOutputFileName"
 $remoteRunLog = "$remoteRootPath/usb-camera-run.log"
+$runTimeoutSeconds = if ($Mode -eq 'video') { $DurationSeconds + 60 } else { 60 }
 
 function Invoke-RemoteBash {
     param(
@@ -148,7 +157,12 @@ function Copy-ToRemote {
 }
 
 $publishDir = Join-Path ([System.IO.Path]::GetTempPath()) 'meadow-ventunoq-usb-camera-publish'
-Write-Step "Publishing USB camera sample locally" "Configuration: Release; capture request: ${Width}x${Height}; output: $publishDir"
+$modeDescription = if ($Mode -eq 'video') {
+    "video, ${DurationSeconds}s @ ${FramesPerSecond} fps"
+} else {
+    'still photo'
+}
+Write-Step "Publishing USB camera sample locally" "Configuration: Release; mode: $modeDescription; resolution request: ${Width}x${Height}; output: $publishDir"
 if (Test-Path -LiteralPath $publishDir) {
     Write-Host "    Removing previous publish directory: $publishDir"
     Remove-Item -LiteralPath $publishDir -Recurse -Force
@@ -183,10 +197,10 @@ Write-Step "Staging published sample to ${Device}:$appRemoteDir" "Copying $($pub
 Copy-ToRemote -LocalPath $publishDir -RemotePath $appRemoteDir
 Write-Host '    Published sample staged.'
 
-Write-Step "Running USB camera capture on $Device" "Container output is captured to ${Device}:$remoteRunLog. The container runs as root and receives only the camera device node, device tree, router socket, staged app (read-only), and output directory."
+Write-Step "Running USB camera capture on $Device" "Mode: $modeDescription. Container output is captured to ${Device}:$remoteRunLog. The container runs as root and receives only the camera device node, device tree, router socket, staged app (read-only), and output directory."
 $runScript = @'
 set +e
-timeout --preserve-status 60 docker run --rm --user 0:0 \
+timeout --preserve-status {{TIMEOUT}} docker run --rm --user 0:0 \
   --device '{{CAMERA_DEVICE}}':'{{CAMERA_DEVICE}}':rwm \
   -v /sys/firmware/devicetree/base:/run/meadow/device-tree:ro \
   -v /var/run/arduino-router.sock:/var/run/arduino-router.sock \
@@ -194,10 +208,13 @@ timeout --preserve-status 60 docker run --rm --user 0:0 \
   -v '{{REMOTE_OUTPUT_DIR}}':/output \
   -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
   -e MEADOW_DEVICETREE_PATH=/run/meadow/device-tree \
+  -e MEADOW_CAMERA_MODE='{{MODE}}' \
   -e MEADOW_CAMERA_DEVICE='{{CAMERA_DEVICE}}' \
-  -e MEADOW_CAMERA_OUTPUT=/output/capture.jpg \
+  -e MEADOW_CAMERA_OUTPUT=/output/{{OUTPUT_FILE_NAME}} \
   -e MEADOW_CAMERA_WIDTH={{WIDTH}} \
   -e MEADOW_CAMERA_HEIGHT={{HEIGHT}} \
+  -e MEADOW_CAMERA_FPS={{FPS}} \
+  -e MEADOW_CAMERA_DURATION_SECONDS={{DURATION}} \
   --entrypoint '{{CONTAINER_DOTNET}}' \
   '{{IMAGE}}' /app/ArduinoVentunoQUsbCamera.dll > '{{REMOTE_LOG}}' 2>&1
 rc=$?
@@ -208,13 +225,19 @@ fi
 echo "USB_CAMERA_EXIT=$rc"
 exit $rc
 '@
+$invariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
 $runScript = $runScript.
     Replace('{{CAMERA_DEVICE}}', $CameraDevice).
     Replace('{{APP_REMOTE}}', $appRemoteDir).
     Replace('{{REMOTE_OUTPUT_DIR}}', $remoteOutputDir).
     Replace('{{REMOTE_OUTPUT_FILE}}', $remoteOutputFile).
-    Replace('{{WIDTH}}', $Width.ToString([System.Globalization.CultureInfo]::InvariantCulture)).
-    Replace('{{HEIGHT}}', $Height.ToString([System.Globalization.CultureInfo]::InvariantCulture)).
+    Replace('{{OUTPUT_FILE_NAME}}', $remoteOutputFileName).
+    Replace('{{MODE}}', $Mode).
+    Replace('{{WIDTH}}', $Width.ToString($invariantCulture)).
+    Replace('{{HEIGHT}}', $Height.ToString($invariantCulture)).
+    Replace('{{FPS}}', $FramesPerSecond.ToString($invariantCulture)).
+    Replace('{{DURATION}}', $DurationSeconds.ToString($invariantCulture)).
+    Replace('{{TIMEOUT}}', $runTimeoutSeconds.ToString($invariantCulture)).
     Replace('{{CONTAINER_DOTNET}}', $ContainerDotnet).
     Replace('{{IMAGE}}', $ContainerImage).
     Replace('{{REMOTE_LOG}}', $remoteRunLog)
@@ -236,17 +259,24 @@ if (-not [string]::IsNullOrEmpty($localOutputDirectory)) {
     [System.IO.Directory]::CreateDirectory($localOutputDirectory) | Out-Null
 }
 
-Write-Step "Copying captured image to $localOutputPath" "Copying ${Device}:$remoteOutputFile to the local machine with scp."
+$outputKind = if ($Mode -eq 'video') { 'video' } else { 'image' }
+Write-Step "Copying captured $outputKind to $localOutputPath" "Copying ${Device}:$remoteOutputFile to the local machine with scp."
 & scp @sshArgs "${sshTarget}:$remoteOutputFile" $localOutputPath
 if ($LASTEXITCODE -ne 0) {
-    throw "Failed to copy captured image from $Device to $localOutputPath."
+    throw "Failed to copy captured $outputKind from $Device to $localOutputPath."
 }
 
-$imageBytes = [System.IO.File]::ReadAllBytes($localOutputPath)
-if ($imageBytes.Length -lt 4 -or $imageBytes[0] -ne 0xFF -or $imageBytes[1] -ne 0xD8) {
+$outputBytes = [System.IO.File]::ReadAllBytes($localOutputPath)
+if ($Mode -eq 'video') {
+    if ($outputBytes.Length -lt 12 -or
+        [System.Text.Encoding]::ASCII.GetString($outputBytes, 0, 4) -ne 'RIFF' -or
+        [System.Text.Encoding]::ASCII.GetString($outputBytes, 8, 4) -ne 'AVI ') {
+        throw "Captured file is not a Motion JPEG AVI video: $localOutputPath"
+    }
+} elseif ($outputBytes.Length -lt 4 -or $outputBytes[0] -ne 0xFF -or $outputBytes[1] -ne 0xD8) {
     throw "Captured file is not a JPEG image: $localOutputPath"
 }
-Write-Host "    Captured image saved: $localOutputPath ($($imageBytes.Length) bytes)"
+Write-Host "    Captured $outputKind saved: $localOutputPath ($($outputBytes.Length) bytes)"
 
 if ($CleanRemote) {
     Write-Step "Removing remote staging directory ${Device}:$remoteRootPath" 'Cleaning up staged files after a successful capture.'
@@ -256,4 +286,4 @@ if ($CleanRemote) {
 
 $elapsed = (Get-Date) - $scriptStart
 Write-Host ''
-Write-Host ("USB camera capture succeeded in {0:N1} seconds. Image: {1}. Remote log: {2}:{3}" -f $elapsed.TotalSeconds, $localOutputPath, $Device, $remoteRunLog) -ForegroundColor Green
+Write-Host ("USB camera capture succeeded in {0:N1} seconds. {1}: {2}. Remote log: {3}:{4}" -f $elapsed.TotalSeconds, (Get-Culture).TextInfo.ToTitleCase($outputKind), $localOutputPath, $Device, $remoteRunLog) -ForegroundColor Green
