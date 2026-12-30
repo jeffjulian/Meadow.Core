@@ -65,6 +65,7 @@ static bool gI2cConfigured[3] = {false, false, false};
 static bool gMatrixBegun = false;
 static int gMatrixGrayscaleBits = 0;
 static bool gUartConfigured = false;
+static uint8_t gUartDataMask = 0xFF;
 
 static bool isValidDigitalPin(int pin) {
     return pin >= 0 && pin <= kMaxDigitalPin;
@@ -508,6 +509,9 @@ RpcResponseWrapper<bool> rpcUartConfigure(int baudRate, int dataBits, int parity
     }
 
     Serial1.begin(static_cast<unsigned long>(baudRate), config);
+    // STM32/Zephyr can expose the parity bit in bit 7 for 7-bit frames with
+    // parity enabled; strip any bits above the configured data width.
+    gUartDataMask = static_cast<uint8_t>((1u << dataBits) - 1u);
     gUartConfigured = true;
     return rpcSuccess(true);
 }
@@ -554,7 +558,7 @@ RpcResponseWrapper<MsgPack::bin_t<uint8_t>> rpcUartRead(int length) {
         if (value < 0) {
             break;
         }
-        rx[count++] = static_cast<uint8_t>(value);
+        rx[count++] = static_cast<uint8_t>(value & gUartDataMask);
     }
     rx.resize(count);
     return rpcSuccess(rx);
@@ -593,6 +597,7 @@ RpcResponseWrapper<bool> rpcUartClose() {
         Serial1.end();
     }
     gUartConfigured = false;
+    gUartDataMask = 0xFF;
     return rpcSuccess(true);
 }
 

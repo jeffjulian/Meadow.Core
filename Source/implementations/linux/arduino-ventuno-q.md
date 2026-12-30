@@ -12,12 +12,12 @@ transport, capability validation, and documentation updates under the same
 separate `meadow/ventunoq/v1` protocol namespace. As of 2026-12-29,
 `Meadow.Linux` builds with `-warnaserror` (0 warnings / 0 errors), and the Linux
 unit suite reports **466 passed / 0 failed / 0 skipped**; the V2 companion
-sketch compiled with `arduino-cli compile --profile default` (150,784 bytes
-flash / 14%, 57,324 bytes RAM / 21%) and flashed cleanly via OpenOCD
-`flash_sketch.cfg`.
+sketch compiled with `arduino-cli compile --profile default` (latest 150,900
+bytes flash / 14%, 57,368 bytes RAM / 21% after the 7-bit UART parity-mask fix)
+and flashed cleanly via OpenOCD `flash_sketch.cfg`.
 
 Live hardware evidence recorded on 2026-12-28 (V1) and 2026-12-29/30 (V2
-probe):
+probe, UART loopback, visual sweep, and SocketCAN loopback):
 
 - The full LED matrix sample deployment flow was verified end-to-end: publishing/
   staging, companion compilation with `--profile default`, OpenOCD flashing via
@@ -60,8 +60,32 @@ probe):
   invalid index/channel returned `1002`. Matrix grayscale bits (1..3), grayscale
   frame (104 bytes, including a 104-zero clear frame), `end`, binary
   frame/clear, invalid lengths/levels, and pre-begin/post-end `1006` paths were
-  verified through the companion. Physical outputs (UART loopback, LED illumination, matrix visuals)
-  were not observed.
+  verified through the companion.
+- Live UART loopback (2026-12-30, D0↔D1 jumpered): `Serial1` loopback passed
+  11/11 checks for `115200 8N1` (34-byte payload), a 100-byte chunked payload,
+  and `9600 7E2` (8-byte payload); zero-length read returned `0`, and post-close
+  write threw `InvalidOperationException`. The initial `9600 7E2` run returned
+  the payload with bit 7 carrying parity (`0x37`→`0xB7`, `0x45`→`0xC5`,
+  `0x32`→`0xB2`); the sketch now masks received bytes to the configured data
+  width, and the rerun matched all bytes.
+- Live V2 visual sweep (2026-12-30): a slow McLed sweep lit one channel at a
+  time (2.5 s hold, 1 s gap, then all off). All four MCU RGB LEDs visibly cycled
+  red, green, and blue one channel at a time and all channels ended off,
+  confirming per-channel illumination/color control and active-low on/off
+  behavior. A matrix sweep showed a uniform blue binary all-on frame, a visible
+  brightness gradient during the 3-bit grayscale ramp, and an unlit panel after
+  clear/end. Exact panel orientation direction, per-level intensity linearity,
+  brightness/PWM capability, and McLed boot state remain open; DAC calibrated
+  voltage also remains unobserved.
+- Live SocketCAN internal loopback (2026-12-30): `can0` was brought up in a
+  root `--network=host` container with `NET_ADMIN`/`NET_RAW` at classic
+  500 kbps/sample-point 0.875 and CAN-FD data 2 Mbps/dsample-point 0.75 with
+  `fd on loopback on`. A live harness passed 17/17 checks covering bus 0 to
+  `can0`, classic standard/extended/RTR echo, CAN-FD 64-byte echo, classic frame
+  on the FD bus, acceptance-filter accept/reject, `BitRate` classic/FD toggling,
+  idempotent dispose, and post-dispose `ObjectDisposedException`. The interface
+  was restored to `DOWN`/`STOPPED` with loopback off, FD off, MTU 16, and
+  bitrate setting 500000. External transceiver/two-node traffic remains open.
 - Live hardware topology probe (2026-12-30 UTC): `can0`/`can1`/`can2` have
   `type 280` (`AF_CAN`), operstate `down`, flags `0x40080`, MTU `16`, `gs_usb`
   CAN-FD timing, clock 240 MHz, USB `3-1:1.0`; `ip -details link show can0`
@@ -83,19 +107,21 @@ probe):
   `gpio-keys` keyboard (`event0`).
 
 The remaining hardware-verification blockers are: the Qwiic/relay I2C device
-path (no ACK at `0x11` on bus `1`); UART loopback (D0/D1 are not jumpered, so
-writes return byte counts but `available`/`read` return `0`/empty); successful
+path (no ACK at `0x11` on bus `1`); successful
 SPI loopback/electrical checks and ADC/PWM electrical calibration;
 timeout/disconnect and `1008`/`1009` live paths; the Arduino App Lab/IDE-managed
 deployment flow; calibrated DAC voltage (DMM/scope) rather than ADC readback;
-physical/visual matrix/grayscale, McLed/color, and relay observations; physical
-Linux user-button press/release, edge, and debounce behavior (the kernel
-`gpio-keys` driver owns `gpiochip2` lines `79` and `69`, so libgpiod requests
-report busy); the complete 40-pin HAT mapping; and CAN interface bring-up,
-transceiver/loopback, and two-node tests. Unless explicitly noted, implemented
-rows in the support matrix are mock-tested and not yet live-verified beyond the
-cited facts and live evidence above. See [`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md)
-for task-level acceptance status.
+remaining visual details (matrix orientation direction and per-level intensity
+linearity, McLed brightness/PWM capability and boot state, and relay contacts/
+indicators); physical Linux user-button press/release, edge, and debounce
+behavior (the kernel `gpio-keys` driver owns `gpiochip2` lines `79` and `69`;
+live gpiod access was verified to fail explicitly as busy, while the kernel
+input event node is the observation path); the complete 40-pin HAT mapping; and
+CAN external transceiver/two-node tests (the internal SocketCAN loopback path
+passed 17/17 and `can0` was restored to `DOWN`/`STOPPED`). Unless explicitly
+noted, implemented rows in the support matrix are mock-tested and not yet
+live-verified beyond the cited facts and live evidence above. See
+[`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md) for task-level acceptance status.
 
 ## Scope and ownership model
 
@@ -124,7 +150,7 @@ an STM32H5F5 MCU running Arduino Core/Zephyr.
 | Device-tree compatible | `arduino,monza`, `qcom,monaco-monza`, `qcom,qcs8300` |
 | Board-identifying token | `arduino,monza` (UNO Q's `arduino,imola` does not match VENTUNO Q) |
 | OS | Ubuntu 24.04.5 LTS (Noble Numbat), `aarch64` |
-| Kernel | `6.8.0-1080-qcom` |
+| Kernel | `6.8.0-1093-qcom` (current live board; earlier baseline recorded `6.8.0-1080-qcom`) |
 | Default board user | uid/gid `1000` (`arduino`); groups include `dialout` (20), `audio` (29), `video` (44), `bluetooth` (108), `netdev` (111), `docker` (126), `gpiod` (985), `render` (993), `input` (996); **not** `arduino-router` (127) |
 | Elevation | `sudo -n` requires a password |
 | .NET availability | Not installed on the host; not installed in the stock App Lab Python base image |
@@ -321,9 +347,13 @@ functionality as verified.
   write -> `0`; `"abc"` write -> `3`; 65-byte write -> `1002`; `available` ->
   `0`; short read -> empty; read length `65` -> `1002`; `clear`/`close` ->
   `true`; post-close write -> `1011`; `9600 7E2` configure/close -> `true`.
-  **D0/D1 are not jumpered, so no physical transmit/receive/loopback framing was
-  verified**, and `available`/`read` returned `0`/empty because nothing was
-  looped back.
+- Live UART loopback evidence (2026-12-30, D0↔D1 jumpered): `Serial1` loopback
+  passed 11/11 for `115200 8N1` (34-byte payload), a 100-byte chunked payload,
+  and `9600 7E2` (8-byte payload), including `available`/`read` transfer.
+  STM32/Zephyr exposes the parity bit in bit 7 for 7-bit frames with parity
+  enabled (initial `7E2` returned `0xB7`/`0xC5`/`0xB2` for `0x37`/`0x45`/`0x32`);
+  the sketch masks received bytes to the configured data width, and the rerun
+  matched.
 
 #### 5.5 PWM
 
@@ -355,9 +385,13 @@ observation remains open.
   the companion returns `1002` for invalid index/channel and `1012` when a pin
   mapping is unavailable. There is no Linux sysfs/gpiod fallback.
 - Live V2 RPC evidence (2026-12-29): valid `(0,0,true)` and `(3,2,false)`
-  returned `true`; invalid index/channel returned `1002`. **Physical
-  illumination, exact group/color ordering, brightness/PWM capability, and boot
-  state remain visually unverified.**
+  returned `true`; invalid index/channel returned `1002`.
+- Live V2 visual evidence (2026-12-30): a slow channel sweep lit one channel at
+  a time (2.5 s hold, 1 s gap). All four RGB LEDs visibly cycled red, green, and
+  blue individually and all channels ended off, confirming physical
+  illumination, per-channel color control, and active-low logical on/off
+  behavior. Brightness/PWM capability and boot state remain visually
+  unverified.
 
 #### 5.7 MCU LED matrix
 
@@ -383,8 +417,11 @@ observation remains open.
   `MatrixGrayscaleClear` sends 104 zero bytes through `matrix/grayscale-frame`.
 - Live V2 RPC evidence (2026-12-29): grayscale bits/frame/clear/end, binary
   frame/clear, invalid lengths/levels (`1002`), and pre-begin/post-end `1006`
-  paths passed through the companion. **Physical panel orientation, grayscale/
-  brightness response, and clear appearance still require visual verification.**
+  paths passed through the companion.
+- Live V2 visual evidence (2026-12-30): the binary all-on frame appeared as a
+  uniform blue panel, the 3-bit grayscale ramp produced a visible brightness
+  gradient, and the panel was unlit after clear/end. Exact orientation direction
+  and per-level intensity linearity remain open visual checks.
 
 #### 5.8 MCU CAN controllers
 
@@ -430,9 +467,15 @@ permission changes.
   lazily requests only that line, and wraps missing/unavailable libgpiod or
   inaccessible/busy lines as `PlatformNotSupportedException`. Interrupt/edge/
   debounce/bi-directional requests are rejected with explicit messages
-  referencing `gpio-keys`/`Home Key`. **Physical press/release observation and
-  live gpiod access remain unverified** because the kernel driver currently owns
-  the line.
+  referencing `gpio-keys`/`Home Key`.
+- Live V2 evidence (2026-12-30): `Pins.UserButton` identity resolved to
+  `gpiochip2` offset 79, and `CreateDigitalInputPort(UserButton)` failed with the
+  explicit `PlatformNotSupportedException` naming `gpio-keys`/`Home Key` because
+  libgpiod reports the kernel-owned line busy. `/dev/input/event0` (`gpio-keys`
+  keyboard, key code `0x66`) is readable by the `input` group and is the kernel
+  input observation path. **Physical press/release/edge/debounce behavior
+  remains open**; direct gpiod access is verified unavailable while the kernel
+  driver owns the line.
 
 #### 6.2 Linux onboard RGB LEDs
 
@@ -553,12 +596,12 @@ hardware-verified merely because mock tests pass.
 | Device info / platform selection | Linux MPU/platform | mock-tested; live-verified | `ArduinoVentunoQDeviceInfo` reports `MeadowPlatform.EmbeddedLinux` and model `Arduino Ventuno Q`; `MeadowOS` has a distinct `Meadow.ArduinoVentunoQ` case, leaving UNO Q selection unchanged. Diagnostics logged model, OS `24.04.5 LTS (Noble Numbat)`, `Platform: EmbeddedLinux`, capabilities, and pin count. |
 | `Device.Capabilities` | Linux MPU/platform | mock-tested; live-verified | Exact model surface: `AnalogCapabilities(false, null)`, `NetworkCapabilities(hasWifi: true, hasEthernet: true)`, `StorageCapabilities(true)`. `NetworkCapabilities` has only `HasEthernet`/`HasWiFi`; there are no Bluetooth/MCU/CAN/DAC/PWM capability properties. Bluetooth (`hci0`, HCI/LMP 5.3) is documented separately and not advertised through `Device.Capabilities`. `hasEthernet` reflects the verified 2.5 GbE interface hardware even though `end0` currently has no link carrier. Diagnostics reported `Wi-Fi=True, Ethernet=True, Analog=False, Storage=True`. |
 | Linux onboard RGB LEDs | Linux MPU (PCA9635 LED class) | mock-tested; live-verified (physical appearance open) | 12 pins `Pins.Led1Red`–`Pins.Led4Blue` mapped to `pca963x:red`, `green`, `blue` and `_1`..`_3`, each `max_brightness=255`. `LedOutputPort.State = true` writes `255`, `false` writes `0`, and writing `false` while a non-`none` kernel trigger is active throws `InvalidOperationException`. Diagnostics logged all 12 channels and toggled true/false with state readback; physical LED appearance is still a visual check. |
-| Linux user button | Linux MPU (gpiod) | mock-tested; hardware-open (physical press/release) | `Pins.UserButton` = `UserButtonPin` on `gpiochip2` line 79 (`Home Key`, active-low per device tree); `UserButtonInputPort` reports logical `State = !raw` (raw low = pressed/`true`), uses lazy libgpiod only on line 79, validates resistor modes, and throws explicit `PlatformNotSupportedException` when libgpiod is missing/inaccessible or the line is busy. Interrupt/edge/debounce/bi-directional modes are explicitly unsupported (`gpio-keys`/`Home Key` messages). The kernel `gpio-keys` driver currently owns lines 79/69 and `gpioget` reports `Device or resource busy`; physical press/release is unverified. |
+| Linux user button | Linux MPU (gpiod) | mock-tested; live busy-path verified; physical press/release open | `Pins.UserButton` = `UserButtonPin` on `gpiochip2` line 79 (`Home Key`, active-low per device tree); `UserButtonInputPort` reports logical `State = !raw` (raw low = pressed/`true`), uses lazy libgpiod only on line 79, validates resistor modes, and throws explicit `PlatformNotSupportedException` when libgpiod is missing/inaccessible or the line is busy. Interrupt/edge/debounce/bi-directional modes are explicitly unsupported (`gpio-keys`/`Home Key` messages). Live: identity resolved and `CreateDigitalInputPort(UserButton)` failed with the explicit busy/`gpio-keys` error while the kernel driver owns lines 79/69; `/dev/input/event0` (`gpio-keys`, key code `0x66`) is readable via the `input` group and is the observation path. Physical press/release/edge/debounce remain open. |
 | 40-pin HAT header | Linux MPU (reserved/unverified) | unsupported/guarded; mock-tested | `HatHeader` reports 40 pins, `MappingVerified == false`, and Bluetooth UART conflict pins `8`, `10`, `11`, `36`. `TryGetPin` always returns `false` for `1..40` (throws outside); `ValidateFunction` throws explicit `PlatformNotSupportedException` messages for Bluetooth conflicts or unverified mapping with no guessed offsets/bus nodes; HAT-style pin names route through `ValidateFunction` and fail explicitly. Full pin/controller mapping remains open. |
 | Linux path guards | Linux MPU/platform | mock-tested; live-verified | General Linux GPIO, interrupts, bi-directional ports, counters, and signal analyzers are rejected; local Linux I2C/SPI overloads are rejected before opening `/dev`; analog/PWM on LED pins are rejected. Direct serial creation for `/dev/ttySTM0` throws `PlatformNotSupportedException`, and serial discovery filters the resolved reserved node. Unsupported modes on the user button/McLed/HAT pins throw explicit errors. Diagnostics reported all unsupported-path checks as PASS, including the reserved `/dev/ttySTM0` rejection. |
 | Internal Linux buses | Reserved | reserved | `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` are `root:root 0600`; there is no host `/dev/spidev*`; they are not exposed as Arduino headers or Qwiic. |
 | Wire vs SPI controller mapping | MCU Bridge + verified mapping | verified + mock-tested | `Wire` = `i2c4` (D20 SCL/D21 SDA), `Wire1` = `i2c3` Qwiic, `Wire2` = `i2c2`; header `SPI` = `spi2` bus 0 (D10–D13). `SPI1`/`spi3` is not exposed. Live `i2c/configure` accepted buses 0-2 and rejected bus 3 (`1007`); live `spi/configure` accepted bus 0 and rejected bus 1 (`1007`). |
-| SocketCAN transport | Linux MPU (SocketCAN) | mock-tested; hardware-open (bring-up/loopback) | `ArduinoVentunoQ : ICanController` implements `CreateCanBus(CanBitrate, int busNumber)` over `LinuxSocketCanTransport`/`LinuxSocketCanSocket`. Discovery scans sysfs `type == 280`, sorts by ifindex/name, requires up/MTU (`CanFdMtu = 72`, `ClassicCanMtu = 16`), enables error reporting, and maps errno to explicit exceptions. `SocketCanBus` (from sibling `Meadow.Contracts` interfaces) supports standard/extended data/RTR frames, classic `0..8` bytes, CAN-FD up to `64` bytes when `Can_FD`/FD-enabled, 32 software acceptance filters, 1024-frame receive queue, `BusError` events with swallowed handler exceptions, idempotent dispose, and post-dispose `ObjectDisposedException`. No MCU GPIO bit-bang fallback. Interfaces `can0`/`can1`/`can2` are currently `DOWN`/`STOPPED`; bring-up/loopback/two-node tests are open. |
+| SocketCAN transport | Linux MPU (SocketCAN) | mock-tested; internal SocketCAN loopback live-verified (17/17); external transceiver/two-node open | `ArduinoVentunoQ : ICanController` implements `CreateCanBus(CanBitrate, int busNumber)` over `LinuxSocketCanTransport`/`LinuxSocketCanSocket`. Discovery scans sysfs `type == 280`, sorts by ifindex/name, requires up/MTU (`CanFdMtu = 72`, `ClassicCanMtu = 16`), enables error reporting, and maps errno to explicit exceptions. `SocketCanBus` (from sibling `Meadow.Contracts` interfaces) supports standard/extended data/RTR frames, classic `0..8` bytes, CAN-FD up to `64` bytes when `Can_FD`/FD-enabled, 32 software acceptance filters, 1024-frame receive queue, `BusError` events with swallowed handler exceptions, idempotent dispose, and post-dispose `ObjectDisposedException`. No MCU GPIO bit-bang fallback. Live internal loopback with `can0` at classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75 (`fd on loopback on`) passed 17/17 checks (bus mapping, classic standard/extended/RTR echo, CAN-FD 64-byte echo, classic frame on FD bus, filter accept/reject, `BitRate` classic/FD toggle, dispose lifecycle); `can0` was restored to `DOWN`/`STOPPED`, loopback/FD off, MTU 16. External transceiver/two-node traffic remains open. |
 | OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, video nodes, USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features. SSID/MAC/address omitted. |
 
 ### Bridge availability and pinout
@@ -576,12 +619,12 @@ hardware-verified merely because mock tests pass.
 | Digital I/O `D0`–`D21` | mock-tested; live-verified | Output is push-pull only; input supports disabled/pull-up/pull-down resistor modes; interrupts, bi-directional ports, counters, and signal analyzers are rejected. Live checks: D13 output HIGH/LOW with readback, D2 pull-up/pull-down reads, invalid pin `1001`, invalid mode `1002`. |
 | ADC `A0`–`A5` | mock-tested; raw reads live-verified; electrical calibration open | Logical pins `14`–`19`, 12-bit resolution, raw `0..4095`; live `analog/read` returned raw in-range values for all six channels. DAC output reserves `A0`/`A1` against active analog input and vice versa. Electrical voltage accuracy/reference remains open. |
 | DAC `DAC0`/`DAC1` on `A0`/`A1` | mock-tested; RPC/readback live-verified; calibrated voltage open | `ArduinoVentunoQ : IAnalogOutputController` implements `CreateAnalogOutputPort` returning `BridgeAnalogOutputPort` for logical pins `14` (`A0`/DAC0) and `15` (`A1`/DAC1) only; other pins are rejected (local error names `A0/DAC0`/`A1/DAC1`). `GenerateOutput(uint)` validates raw `0..4095`; `GenerateOutput(Voltage, referenceVoltage = 3.3)` validates finite positive reference and voltage range before RPC. Sibling `Meadow.Contracts` `IAnalogOutputController`/`IAnalogOutputPort`/`AnalogPortBase` are reused without editing. One `dac/write` RPC; no Linux IIO/GPIO fallback. Live: pins 14/15 true, pin 13 `1001`, raw 4096/-1 `1002`, ADC readback tracked the sweep (~`26` at 0, `4055` at 4095). Calibrated voltage/DMM tolerance open. |
-| UART `Serial1` on `D0`/`D1` | mock-tested; RPC live-verified; loopback open | `CreateSerialPort` recognizes `Serial1`/`D0`/`D1` case-insensitively and returns `BridgeUartSerialPort` (`ISerialPort`), never a Linux serial node. Non-MCU names delegate to base `Linux.CreateSerialPort`; `/dev/ttySTM0` stays reserved. Framing: baud `1..4,000,000`, data bits `5..8`, parity `None`/`Odd`/`Even`, stop bits `One`/`Two`; `readBufferSize > 0`. Companion RPCs `uart/configure|write|read|available|clear|close`; writes/reads chunked at 64 bytes, empty write sends one call, read length `0` requires empty result, short/empty reads stop, oversized/negative results raise `BridgeProtocolException`/validation errors, `available` rejects negative counts, `clear`/`close` require `true`. `DataReceived` polls only while open with a subscriber; `BufferOverrun` drops oldest and raises event (handler exceptions swallowed). Mutually exclusive with `D0`/`D1` GPIO use and concurrent UART sessions (`PlatformNotSupportedException`/`InvalidOperationException`, explicit no-`/dev/tty*`-fallback messages). Live framing/write/read/available/clear/close and `1011`/`1002` errors verified; D0/D1 not jumpered so loopback/framing physical transfer open. |
+| UART `Serial1` on `D0`/`D1` | mock-tested; RPC and loopback live-verified | `CreateSerialPort` recognizes `Serial1`/`D0`/`D1` case-insensitively and returns `BridgeUartSerialPort` (`ISerialPort`), never a Linux serial node. Non-MCU names delegate to base `Linux.CreateSerialPort`; `/dev/ttySTM0` stays reserved. Framing: baud `1..4,000,000`, data bits `5..8`, parity `None`/`Odd`/`Even`, stop bits `One`/`Two`; `readBufferSize > 0`. Companion RPCs `uart/configure|write|read|available|clear|close`; writes/reads chunked at 64 bytes, empty write sends one call, read length `0` requires empty result, short/empty reads stop, oversized/negative results raise `BridgeProtocolException`/validation errors, `available` rejects negative counts, `clear`/`close` require `true`. `DataReceived` polls only while open with a subscriber; `BufferOverrun` drops oldest and raises event (handler exceptions swallowed). Mutually exclusive with `D0`/`D1` GPIO use and concurrent UART sessions (`PlatformNotSupportedException`/`InvalidOperationException`, explicit no-`/dev/tty*`-fallback messages). Live framing/write/read/available/clear/close and `1011`/`1002` errors verified; D0↔D1 loopback passed 11/11 for `115200 8N1` (34 bytes), 100-byte chunked, and `9600 7E2` (8 bytes); received bytes are masked to the configured data width because STM32/Zephyr can expose the 7-bit parity bit in bit 7. |
 | PWM `D3`/`D5`/`D6`/`D9`/`D11` | mock-tested; RPC live-verified; electrical output open | Verified overlay header set at fixed 500 Hz, 8-bit duty `0..255`. `D10` is rejected explicitly until the official pin-table/overlay (`PC6`/`PG2` LED-pin) discrepancy is reconciled; non-PWM pins are rejected before RPC. Live `D3` duty `128`/`255`/`0` accepted; `D4`/`D10` rejected with `1003`. Oscilloscope-level frequency/duty checks remain open. |
 | SPI | mock-tested; RPC path live-verified; loopback/external check open | Bus `0` only (`SPI`/`spi2`; D10 SS, D11 MOSI, D12 MISO, D13 SCK), modes `0..3`, positive speed, 64-byte chunking; `SPI1` is not exposed. Live: unconfigured transfer `1004`, bus `1` configure `1007`, bus `0` configure, empty/4-byte/65-byte chunked transfers, raw 65-byte transfer rejected `1002`. Loopback/external protocol verification remains open. |
 | I2C | mock-tested; configure/validation live-verified; device transfer hardware-open | Buses `0` (`Wire`/header), `1` (`Wire1`/Qwiic), `2` (`Wire2`); 7-bit addresses, Standard/Fast/FastPlus validation, 64-byte chunked write/read/exchange. Live: bus 3 configure `1007`, unconfigured bus 0 write `1005`, bus 1 configure at 100 kHz; relay `0x11` read/write/exchange returned `1005` and a 1..127 scan on buses 1/0/2 found zero ACK addresses. |
-| MCU RGB LEDs | mock-tested; RPC live-probed; visuals open | 12 channels `Pins.McLed1Red`..`Pins.McLed4Blue` (`McLedPin` with `LedIndex`, `Channel`, `ActiveLow => true`, `Color` Red/Green/Blue) backed only by `mcled/write` (index `0..3`, channel `0..2`). `McLedOutputPort` maps logical `State = true` to active-low ON (pin low) and `false` to OFF; construction sends initial state; each setter sends one synchronous RPC. Unsupported PWM/brightness APIs throw explicit platform errors; no sysfs/gpiod fallback. Live `(0,0,true)`/`(3,2,false)` true and invalid index/channel `1002`; physical illumination/color ordering/brightness unverified. |
-| LED matrix 8×13 | mock-tested; RPC path live-verified; physical visual check open | Binary 13-byte row-major LSB-first frame (`i = row * 13 + col`), direct `matrixWrite`, begun-state validation in sketch and wrapper for begin/frame/clear/end. V2 grayscale: `matrix/grayscale-bits` (`1..3`) and `matrix/grayscale-frame` (exact 104 pixel bytes, each `<= (1 << bits) - 1`); wrapper `MatrixGrayscaleClear` sends 104 zero bytes through `matrix/grayscale-frame`; grayscale config/state resets on begin/end/`1006`; unsupported bit depths/levels/lengths return explicit errors. Live RPC success for binary and grayscale frames/clears/end and error paths; physical orientation/brightness/grayscale/clear appearance remain visual checks. |
+| MCU RGB LEDs | mock-tested; RPC live-probed; visual sweep live-verified (brightness/boot state open) | 12 channels `Pins.McLed1Red`..`Pins.McLed4Blue` (`McLedPin` with `LedIndex`, `Channel`, `ActiveLow => true`, `Color` Red/Green/Blue) backed only by `mcled/write` (index `0..3`, channel `0..2`). `McLedOutputPort` maps logical `State = true` to active-low ON (pin low) and `false` to OFF; construction sends initial state; each setter sends one synchronous RPC. Unsupported PWM/brightness APIs throw explicit platform errors; no sysfs/gpiod fallback. Live `(0,0,true)`/`(3,2,false)` true and invalid index/channel `1002`; slow visual sweep observed all four RGB LEDs cycle red/green/blue one channel at a time then all off, confirming illumination, color grouping, and active-low on/off. Brightness/PWM capability and boot state remain open. |
+| LED matrix 8×13 | mock-tested; RPC path live-verified; visual sweep live-verified (orientation direction/intensity linearity open) | Binary 13-byte row-major LSB-first frame (`i = row * 13 + col`), direct `matrixWrite`, begun-state validation in sketch and wrapper for begin/frame/clear/end. V2 grayscale: `matrix/grayscale-bits` (`1..3`) and `matrix/grayscale-frame` (exact 104 pixel bytes, each `<= (1 << bits) - 1`); wrapper `MatrixGrayscaleClear` sends 104 zero bytes through `matrix/grayscale-frame`; grayscale config/state resets on begin/end/`1006`; unsupported bit depths/levels/lengths return explicit errors. Live RPC success for binary and grayscale frames/clears/end and error paths; live visual sweep showed uniform blue all-on, a visible brightness gradient on the 3-bit ramp, and an unlit panel after clear/end. Exact orientation direction and per-level intensity linearity remain open. |
 | Companion error behavior | mock-tested; live router/app error paths verified; timeout/disconnect live open | Router missing-method code `2`, timeout, disconnect, protocol mismatch, and application errors `1001`–`1012` propagate as bridge exceptions; no local gpiod/spidev/I2C/serial fallback. Live observed: invalid pin `1001`, invalid mode/address/oversized raw transfer `1002`, non-PWM `1003`, unconfigured SPI `1004`, I2C errors `1005`, matrix state `1006`, unsupported bus `1007`, DAC/UART/McLed error codes `1010`–`1012` paths (DAC hardware-enabled in this core; UART `1011` observed for unconfigured/closed, McLed invalid `1002`), RPClite malformed call `0xFD` (253), and 300-byte request rejected by router code `6` (`message size exceeds the limit`) with `info` succeeding afterward. Live timeout/disconnect, `1008`, and `1009` paths remain open. |
 | Reserved router serial | verified + mock-tested | `/dev/ttySTM0` (udev symlink to `/dev/ttyACM0`) is owned by `arduino-router`; it is excluded from generic serial discovery and rejected on direct open. Diagnostics reported the reserved `ttySTM0` rejection as PASS. |
 
@@ -593,10 +636,11 @@ hardware-verified merely because mock tests pass.
   protocol/error documentation. It registers **26 methods** under
   `meadow/ventunoq/v1` (16 V1 + 10 V2). On-device compile with
   `--profile default`, flash with `flash_sketch.cfg`, live V1 methods and error
-  paths, and the V2 DAC/UART/McLed/matrix-grayscale probe were verified on
-  hardware on 2026-12-28/29. Successful I2C device transfer remains
-  **hardware-open**: relay `0x11` on bus `1` returned `1005` and the bus scan
-  found zero ACK addresses.
+  paths, the V2 DAC/UART/McLed/matrix-grayscale probe, the McLed/matrix visual
+  sweep, and internal SocketCAN loopback were verified on hardware on
+  2026-12-28/29/30. Successful I2C device transfer remains **hardware-open**:
+  relay `0x11` on bus `1` returned `1005` and the bus scan found zero ACK
+  addresses.
 - **Companion wrapper:** `Meadow.Linux/Bridge/ArduinoVentunoQCompanion.cs` with
   V1 and V2 method constants, conversions (`DacRawToVoltage`/`DacVoltageToRaw`),
   sync/async APIs, and local validation. Existing `MatrixBegin`/`End`/`Frame`/
@@ -618,7 +662,9 @@ hardware-verified merely because mock tests pass.
   and its `howto/` guide; deploy script `deploy-ventunoq-led-matrix.ps1`.
   Full deploy (including companion compile/flash) and app-only runs were
   verified live with logo and corner/orientation patterns (`LED_MATRIX_EXIT=0`);
-  physical matrix orientation/brightness/clear observation remains open.
+  a live visual sweep observed uniform blue all-on, a visible grayscale-ramp
+  gradient, and an unlit panel after clear/end. Exact orientation direction and
+  per-level intensity linearity remain open checks.
 - **Relay + matrix sample:** [`samples/ArduinoVentunoQRelayMatrix/`](samples/ArduinoVentunoQRelayMatrix/README.md)
   and its `howto/` guide; deploy script `deploy-ventunoq-relay-matrix.ps1`.
   Preserves Qwiic bus `1`, `0x11` relay address, hold-5 s parity, local
@@ -742,6 +788,10 @@ hardware-verified merely because mock tests pass.
   input-only/analog/PWM or other unsupported uses on McLed pins are rejected with
   explicit messages. Unsupported PWM/brightness APIs guarded with explicit
   platform errors; never falls back to Linux sysfs/gpiod.
+- Live visual evidence (2026-12-30): a slow channel sweep (one channel at a time,
+  2.5 s hold) showed all four RGB LEDs cycle red, green, and blue individually
+  and all channels end off. Brightness/PWM capability and boot state remain
+  unverified.
 
 ### SocketCAN (`SocketCanBus`/`LinuxSocketCanTransport`)
 
@@ -784,7 +834,10 @@ hardware-verified merely because mock tests pass.
   raw high = released/`false`); resistor modes normalize defined `ResistorMode`
   values and map to `GpiodLineBias.Disabled`/`PullUp`/`PullDown`. Disposal
   releases the line. The kernel `gpio-keys` driver currently owns line 79 (and
-  line 69 Sleep Button), so live gpiod requests return busy; physical
+  line 69 Sleep Button), so live gpiod requests return busy with the explicit
+  `PlatformNotSupportedException` naming `gpio-keys`/`Home Key` (verified live
+  2026-12-30). `/dev/input/event0` (`gpio-keys`, key code `0x66`) is readable by
+  the `input` group and is the kernel input observation path; physical
   press/release/edge/debounce remain hardware-open.
 
 ### V2 capability validation and OS-managed documentation
@@ -809,8 +862,9 @@ assume UNO Q's 1.8 V JMISC / 3.3 V Arduino header split or connect 3.3 V/5 V
 signals directly to MPU SoC GPIO until the VENTUNO Q voltage domains are
 confirmed against official documentation or measurement. DAC output uses a
 nominal 3.3 V reference only for conversion; calibrated DAC voltage remains
-unverified. CAN-FD interfaces are `DOWN`/`STOPPED` and CAN bus/transceiver
-electrical behavior is unverified.
+unverified. CAN-FD interfaces were restored to `DOWN`/`STOPPED` after an
+internal SocketCAN loopback pass (17/17); external bus/transceiver electrical
+behavior remains unverified.
 
 ## Open VENT-001/V2 implementation blockers
 
@@ -832,24 +886,28 @@ electrical behavior is unverified.
    Python image `.NET` availability remain unresolved.
 5. Resolve the VENTUNO Q PWM header pin set and `D10`/`PC6`/`PG2` LED-pin
    conflicts.
-6. Verify physical Linux user-button press/release/edge/debounce and live gpiod
-   access; the kernel `gpio-keys` driver owns `gpiochip2` line 79 (`Home Key`,
-   active-low, `linux,code 0x66`, 60 ms debounce, wakeup) and line 69 (`Sleep
-   Button`, `linux,code 0x8e`), and `gpioget` reports busy. The implementation
-   treats line 79 as active-low per device tree.
+6. Verify physical Linux user-button press/release/edge/debounce using the
+   readable `/dev/input/event0` (`gpio-keys`) path; the kernel `gpio-keys` driver
+   owns `gpiochip2` line 79 (`Home Key`, active-low, `linux,code 0x66`, 60 ms
+   debounce, wakeup) and line 69 (`Sleep Button`, `linux,code 0x8e`). Live gpiod
+   access was verified to fail explicitly as busy (`gpioget` also reports busy);
+   the implementation treats line 79 as active-low per device tree.
 7. Discover the complete 40-pin HAT pin/controller map and Bluetooth UART
    conflict mapping; keep `HatHeader` APIs explicit unsupported/conflict errors
    until verified.
 8. Verify DAC calibrated voltage/DMM tolerance on `A0`/`A1` (ADC readback
-   tracking is verified; calibrated voltage is not) and UART physical
-   transmit/receive/loopback framing (D0/D1 are not jumpered).
-9. Verify MCU RGB LED color/group labels, physical illumination, brightness/PWM
-   capability, active-low behavior, and boot state; verify LED matrix
-   brightness/grayscale/orientation/clear visuals; verify relay contacts and
-   indicators.
-10. Bring up CAN-FD: bitrate/data-bitrate/sample-point configuration on
-    `can0`/`can1`/`can2` (currently `DOWN`/`STOPPED`), transceiver/loopback or
-    two-node tests; no hardware CAN frames have been exchanged.
+   tracking is verified; calibrated voltage is not). UART physical
+   transmit/receive/loopback framing is now live-verified (115200 8N1,
+   100-byte chunked, and 9600 7E2).
+9. Verify remaining visual details: McLed brightness/PWM capability and boot
+   state (illumination/color grouping/active-low on/off were observed in the
+   slow sweep); LED matrix orientation direction and per-level intensity
+   linearity (uniform all-on, gradient, and clear/off were observed); relay
+   contacts and indicators remain unverified.
+10. Verify CAN-FD external bus behavior: internal SocketCAN loopback passed
+    17/17 with classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75,
+    then `can0` was restored to `DOWN`/`STOPPED`; transceiver/two-node traffic
+    and external CAN frames remain open.
 
 ## Related planning and reference files
 
