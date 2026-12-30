@@ -13,9 +13,14 @@ separate `meadow/ventunoq/v1` protocol namespace. Linux MPU-side USB camera
 photo capture (`LinuxUsbPhotoCamera : IPhotoCamera`) and Motion JPEG AVI video
 recording (`LinuxUsbVideoCamera`/`MjpegAviWriter`) paths use V4L2 P/Invoke and
 the `ArduinoVentunoQUsbCamera` sample, without MCU/Bridge RPCs or
-`Meadow.Contracts` changes. As of 2026-12-30, `Meadow.Linux` builds with
-`-warnaserror` (0 warnings / 0 errors), and the Linux unit suite reports
-**524 passed / 0 failed / 0 skipped**; the V2 companion sketch compiled with
+`Meadow.Contracts` changes; the driver, sample, and its 58 unit tests now live in
+the sibling `Meadow.Foundation` peripheral package
+`Meadow.Foundation.Sensors.Camera.LinuxUsb`
+(`Source/Meadow.Foundation.Peripherals/Sensors.Camera.LinuxUsb/`). As of
+2026-12-30, `Meadow.Linux` builds with `-warnaserror` (0 warnings / 0 errors),
+and the Linux unit suite reports **466 passed / 0 failed / 0 skipped**
+(the 58 camera tests pass in `LinuxUsb.Unit.Tests` in Meadow.Foundation); the
+V2 companion sketch compiled with
 `arduino-cli compile --profile default` (latest 150,900 bytes flash / 14%,
 57,368 bytes RAM / 21% after the 7-bit UART parity-mask fix) and flashed
 cleanly via OpenOCD `flash_sketch.cfg`.
@@ -116,8 +121,9 @@ camera photo/video capture):
   `/dev/video1` (also reachable through `/dev/v4l/by-id` on the host).
   `/dev/video32` and `/dev/video33` are Qualcomm Iris VPU mem2mem codec nodes
   (`msm_vidc_v4l2`, `qcom,qcs8300-iris`), not cameras. The Meadow
-  `LinuxUsbPhotoCamera`/`LinuxUsbVideoCamera` implementations and
-  `ArduinoVentunoQUsbCamera` sample ran in a root .NET 8 runtime container with
+  `LinuxUsbPhotoCamera`/`LinuxUsbVideoCamera` implementations (now in the
+  sibling Meadow.Foundation driver `Meadow.Foundation.Sensors.Camera.LinuxUsb`)
+  and the moved `ArduinoVentunoQUsbCamera` sample ran in a root .NET 8 runtime container with
   `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). Photo mode logged
   `Captured 1280x720 MJPG frame (49949 bytes JPEG)` / `Saved capture to
   /output/capture.jpg` with exit code `0`; the retrieved file was a valid
@@ -609,7 +615,8 @@ until the mapping is verified.
   advertises MJPEG (including 1280x720 and other modes up to 4656x3496) and
   YUY2 (640x480, 320x240). Meadow captures MJPEG frames unchanged as JPEG via
   `LinuxUsbPhotoCamera` and records MJPEG frames into Motion JPEG AVI via
-  `LinuxUsbVideoCamera`/`MjpegAviWriter` (V4L2 P/Invoke, no
+  `LinuxUsbVideoCamera`/`MjpegAviWriter` in the Meadow.Foundation
+  `Meadow.Foundation.Sensors.Camera.LinuxUsb` driver (V4L2 P/Invoke, no
   GStreamer/FFmpeg/`v4l2-ctl` or other auxiliary tool, no MCU/Bridge RPC); raw
   YUYV is rejected explicitly. Video mode negotiated 30 fps, 15 fps, and
   25 fps from a 24 fps request with `VIDIOC_S_PARM`, produced valid AVI files
@@ -695,8 +702,8 @@ hardware-verified merely because mock tests pass.
 | Internal Linux buses | Reserved | reserved | `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` are `root:root 0600`; there is no host `/dev/spidev*`; they are not exposed as Arduino headers or Qwiic. |
 | Wire vs SPI controller mapping | MCU Bridge + verified mapping | verified + mock-tested | `Wire` = `i2c4` (D20 SCL/D21 SDA), `Wire1` = `i2c3` Qwiic, `Wire2` = `i2c2`; header `SPI` = `spi2` bus 0 (D10–D13). `SPI1`/`spi3` is not exposed. Live `i2c/configure` accepted buses 0-2 and rejected bus 3 (`1007`); live `spi/configure` accepted bus 0 and rejected bus 1 (`1007`). |
 | SocketCAN transport | Linux MPU (SocketCAN) | mock-tested; internal SocketCAN loopback live-verified (17/17); external transceiver/two-node open | `ArduinoVentunoQ : ICanController` implements `CreateCanBus(CanBitrate, int busNumber)` over `LinuxSocketCanTransport`/`LinuxSocketCanSocket`. Discovery scans sysfs `type == 280`, sorts by ifindex/name, requires up/MTU (`CanFdMtu = 72`, `ClassicCanMtu = 16`), enables error reporting, and maps errno to explicit exceptions. `SocketCanBus` (from sibling `Meadow.Contracts` interfaces) supports standard/extended data/RTR frames, classic `0..8` bytes, CAN-FD up to `64` bytes when `Can_FD`/FD-enabled, 32 software acceptance filters, 1024-frame receive queue, `BusError` events with swallowed handler exceptions, idempotent dispose, and post-dispose `ObjectDisposedException`. No MCU GPIO bit-bang fallback. Live internal loopback with `can0` at classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75 (`fd on loopback on`) passed 17/17 checks (bus mapping, classic standard/extended/RTR echo, CAN-FD 64-byte echo, classic frame on FD bus, filter accept/reject, `BitRate` classic/FD toggle, dispose lifecycle); `can0` was restored to `DOWN`/`STOPPED`, loopback/FD off, MTU 16. External transceiver/two-node traffic remains open. |
-| USB camera capture and video | Linux MPU/USB (V4L2/`uvcvideo`) | mock-tested; live-verified (MJPEG/JPEG only; camera controls open) | Shared `UsbV4l2JpegStream` handles V4L2 streaming `open`/`ioctl`/`mmap`/`poll`/`munmap`/`close` P/Invoke with no auxiliary GStreamer/FFmpeg/`v4l2-ctl` tool, no MCU/Bridge RPC, and no `Device.Capabilities` change: `LinuxUsbPhotoCamera : IPhotoCamera` reuses sibling `Meadow.Contracts` `IPhotoCamera` unchanged for still JPEG, while `LinuxUsbVideoCamera` and `MjpegAviWriter` record Motion JPEG AVI (rational `dwRate`/`dwScale`, `VIDIOC_S_PARM` frame-rate negotiation with requested-rate fallback for `EINVAL`/`ENOTTY`, `00dc` frames, `idx1` index, partial-AVI finalization on cancellation/errors, 4 GB RIFF guard) and return `LinuxUsbVideoRecording`. Both enumerate formats, require capture+streaming and `MJPG`/`JPEG` (explicit `NotSupportedException` for YUYV-only or non-capture nodes), validate SOI/EOI and trim trailing padding. Explicit missing-device (`FileNotFoundException`), permission (`UnauthorizedAccessException`), busy/timeout/ioctl (`IOException`/`TimeoutException`), malformed-JPEG (`InvalidDataException`), and argument/AVI errors. 58 unit tests total (21 photo, 37 video). Live 2026-12-30: `/dev/video0` captured 1280x720 MJPG -> 49,949-byte JPEG (and post-refactor 121,331-byte JPEG) with valid 1280x720 decoding/visual check; 3 s/30 fps video -> 90 frames, 10,825,888-byte AVI (`ffprobe` `30/1`, `duration=3.000000`, clean `ffmpeg` decode); 1 s/15 fps -> 15 frames, 1,652,798-byte AVI (`ffprobe` `15/1`, `duration=1.000000`, clean decode); a 24 fps request negotiated 25 fps (25 frames, 2,960,134-byte AVI; `ffprobe` `25/1`, `duration=1.000000`, clean decode); a 5 s/30 fps request canceled after 2 s via a temporary public-API harness finalized a decodable 5,485,528-byte partial AVI (46 frames, 1.533333 s); `/dev/video99` missing-node and `/dev/video1` metadata-node errors verified in photo and video modes. The requested-rate fallback for drivers rejecting `VIDIOC_S_PARM` is implemented but not live-exercised. Container access requires explicit `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). |
-| OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, Iris VPU video nodes (`/dev/video32`/`33`), USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features (USB UVC camera photo/video are the separate `LinuxUsbPhotoCamera`/`LinuxUsbVideoCamera` MPU paths above; `/dev/video1` is camera metadata). SSID/MAC/address omitted. |
+| USB camera capture and video | Linux MPU/USB (V4L2/`uvcvideo`); sibling Meadow.Foundation package `Meadow.Foundation.Sensors.Camera.LinuxUsb` | mock-tested; live-verified (MJPEG/JPEG only; camera controls open) | Shared `UsbV4l2JpegStream` handles V4L2 streaming `open`/`ioctl`/`mmap`/`poll`/`munmap`/`close` P/Invoke with no auxiliary GStreamer/FFmpeg/`v4l2-ctl` tool, no MCU/Bridge RPC, and no `Device.Capabilities` change: `LinuxUsbPhotoCamera : IPhotoCamera` reuses sibling `Meadow.Contracts` `IPhotoCamera` unchanged for still JPEG, while `LinuxUsbVideoCamera` and `MjpegAviWriter` record Motion JPEG AVI (rational `dwRate`/`dwScale`, `VIDIOC_S_PARM` frame-rate negotiation with requested-rate fallback for `EINVAL`/`ENOTTY`, `00dc` frames, `idx1` index, partial-AVI finalization on cancellation/errors, 4 GB RIFF guard) and return `LinuxUsbVideoRecording`. Both enumerate formats, require capture+streaming and `MJPG`/`JPEG` (explicit `NotSupportedException` for YUYV-only or non-capture nodes), validate SOI/EOI and trim trailing padding. Explicit missing-device (`FileNotFoundException`), permission (`UnauthorizedAccessException`), busy/timeout/ioctl (`IOException`/`TimeoutException`), malformed-JPEG (`InvalidDataException`), and argument/AVI errors. 58 unit tests total (21 photo, 37 video). Live 2026-12-30: `/dev/video0` captured 1280x720 MJPG -> 49,949-byte JPEG (and post-refactor 121,331-byte JPEG) with valid 1280x720 decoding/visual check; 3 s/30 fps video -> 90 frames, 10,825,888-byte AVI (`ffprobe` `30/1`, `duration=3.000000`, clean `ffmpeg` decode); 1 s/15 fps -> 15 frames, 1,652,798-byte AVI (`ffprobe` `15/1`, `duration=1.000000`, clean decode); a 24 fps request negotiated 25 fps (25 frames, 2,960,134-byte AVI; `ffprobe` `25/1`, `duration=1.000000`, clean decode); a 5 s/30 fps request canceled after 2 s via a temporary public-API harness finalized a decodable 5,485,528-byte partial AVI (46 frames, 1.533333 s); `/dev/video99` missing-node and `/dev/video1` metadata-node errors verified in photo and video modes. The requested-rate fallback for drivers rejecting `VIDIOC_S_PARM` is implemented but not live-exercised. Container access requires explicit `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). |
+| OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, Iris VPU video nodes (`/dev/video32`/`33`), USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features (USB UVC camera photo/video are the separate `LinuxUsbPhotoCamera`/`LinuxUsbVideoCamera` MPU paths in the sibling `Meadow.Foundation.Sensors.Camera.LinuxUsb` package above; `/dev/video1` is camera metadata). SSID/MAC/address omitted. |
 
 ### Bridge availability and pinout
 
@@ -772,8 +779,8 @@ hardware-verified merely because mock tests pass.
   Ventuno Q release archive, installed under the CLI releases directory, and
   started from the release path with the same Bridge/fireworks logs before
   being stopped.
-- **USB camera sample:** [`samples/ArduinoVentunoQUsbCamera/`](samples/ArduinoVentunoQUsbCamera/README.md)
-  with `deploy-ventunoq-usb-camera.ps1`. It reads `MEADOW_CAMERA_MODE`
+- **USB camera sample:** [`Sensors.Camera.LinuxUsb/Samples/ArduinoVentunoQUsbCamera/`](../../../../Meadow.Foundation/Source/Meadow.Foundation.Peripherals/Sensors.Camera.LinuxUsb/Samples/ArduinoVentunoQUsbCamera/README.md)
+  (with `deploy-ventunoq-usb-camera.ps1`) in the sibling Meadow.Foundation driver package. It reads `MEADOW_CAMERA_MODE`
   (`photo`/`video`, default `photo`),
   `MEADOW_CAMERA_DEVICE`/`MEADOW_CAMERA_OUTPUT`/`MEADOW_CAMERA_WIDTH`/`MEADOW_CAMERA_HEIGHT`
   (defaults `/dev/video0`, `/tmp/ventunoq-camera.jpg` or
@@ -1002,10 +1009,18 @@ hardware-verified merely because mock tests pass.
   Meadow hardware API; no unsupported Meadow APIs are advertised. USB UVC
   camera still capture and Motion JPEG AVI video recording are additionally
   implemented as explicit MPU V4L2 paths (`LinuxUsbPhotoCamera`,
-  `LinuxUsbVideoCamera`) and sample without changing `Device.Capabilities` or
-  adding MCU/Bridge RPCs.
+  `LinuxUsbVideoCamera`) in the sibling Meadow.Foundation package
+  `Meadow.Foundation.Sensors.Camera.LinuxUsb`, with the moved sample, without
+  changing `Device.Capabilities` or adding MCU/Bridge RPCs.
 
 ## USB camera capture and video recording (Linux MPU V4L2)
+
+The camera driver and sample live in the sibling Meadow.Foundation repository
+under `Source/Meadow.Foundation.Peripherals/Sensors.Camera.LinuxUsb/` as package
+`Meadow.Foundation.Sensors.Camera.LinuxUsb` (assembly `LinuxUsb`); the
+`Meadow.Contracts` `IPhotoCamera` contract is unchanged. The camera remains an
+MPU/USB-owned V4L2 path and adds no MCU/Bridge RPCs or `Device.Capabilities`
+entries.
 
 - `UsbV4l2JpegStream` provides the shared V4L2 streaming session used by both
   `LinuxUsbPhotoCamera` and `LinuxUsbVideoCamera`; it opens the configured
@@ -1044,8 +1059,9 @@ hardware-verified merely because mock tests pass.
   MJPEG-JPEG format / non-MJPEG negotiated format (`NotSupportedException`),
   ioctl/mmap/poll/dequeue failures (`IOException` with errno), 10-second frame
   timeout (`TimeoutException`), malformed JPEG payload
-  (`InvalidDataException`), and video argument/AVI errors. 21 photo unit tests
-  and 37 video unit tests cover the pure logic and writer layout.
+  (`InvalidDataException`), and video argument/AVI errors. The 58 unit tests
+  (21 photo and 37 video/AVI tests) live in the Foundation
+  `LinuxUsb.Unit.Tests` project and cover the pure logic and writer layout.
 - The camera is MPU/USB-owned: no MCU companion RPCs or Bridge changes are
   involved, and `Device.Capabilities` is unchanged. In containers the V4L2
   node must be granted explicitly (`--device /dev/video0:/dev/video0:rwm`),
@@ -1153,16 +1169,17 @@ behavior remains unverified.
   `1001`–`1012`, wiring/loopback notes, and dependency versions.
 - [`samples/ArduinoVentunoQLedMatrix/README.md`](samples/ArduinoVentunoQLedMatrix/README.md),
   [`samples/ArduinoVentunoQRelayMatrix/README.md`](samples/ArduinoVentunoQRelayMatrix/README.md),
-  [`samples/ArduinoVentunoQFireworksMatrix/README.md`](samples/ArduinoVentunoQFireworksMatrix/README.md),
-  and [`samples/ArduinoVentunoQUsbCamera/README.md`](samples/ArduinoVentunoQUsbCamera/README.md)
-  - VENTUNO Q sample and deployment documentation (including `howto/` guides,
-  the fireworks `applab/` local-brick template, and the USB camera photo/video
-  sample/deploy script).
-- `Meadow.Linux/Hardware/Cameras/LinuxUsbPhotoCamera.cs`,
+  [`samples/ArduinoVentunoQFireworksMatrix/README.md`](samples/ArduinoVentunoQFireworksMatrix/README.md)
+  - VENTUNO Q sample and deployment documentation (including `howto/` guides
+  and the fireworks `applab/` local-brick template).
+- [`Sensors.Camera.LinuxUsb/Samples/ArduinoVentunoQUsbCamera/README.md`](../../../../Meadow.Foundation/Source/Meadow.Foundation.Peripherals/Sensors.Camera.LinuxUsb/Samples/ArduinoVentunoQUsbCamera/README.md)
+  - moved USB camera photo/video sample/deploy documentation in the sibling
+  Meadow.Foundation driver package.
+- `Meadow.Foundation/Source/Meadow.Foundation.Peripherals/Sensors.Camera.LinuxUsb/Driver/LinuxUsbPhotoCamera.cs`,
   `LinuxUsbVideoCamera.cs`, `UsbV4l2JpegStream.cs`, and `MjpegAviWriter.cs`
-  plus `tests/Meadow.Linux.Unit.Tests/LinuxUsbPhotoCameraTests.cs` and
-  `LinuxUsbVideoCameraTests.cs` — MPU V4L2 USB camera photo/video
-  implementations and unit tests.
+  plus `Tests/LinuxUsb.Unit.Tests/LinuxUsbPhotoCameraTests.cs` and
+  `LinuxUsbVideoCameraTests.cs` - MPU V4L2 USB camera photo/video
+  implementations and unit tests (sibling Meadow.Foundation repository).
 - [`samples/ArduinoVentunoQDiagnostics/`](samples/ArduinoVentunoQDiagnostics/)
   — VENTUNO Q diagnostics app.
 - `tests/Meadow.Linux.Unit.Tests/ArduinoVentunoQ*.cs` — VENTUNO Q board,
@@ -1172,10 +1189,11 @@ behavior remains unverified.
   (14), `ArduinoVentunoQV2UserButtonTests.cs` (8),
   `ArduinoVentunoQV2HatHeaderTests.cs` (12), and
   `ArduinoVentunoQV2SocketCanTests.cs` (16), with
-  `ArduinoVentunoQV2TestFakes.cs`; `LinuxUsbPhotoCameraTests.cs` adds 21
-  camera tests and `LinuxUsbVideoCameraTests.cs` adds 37 video/AVI tests
-  (58 camera tests total; full Linux unit suite: 524 passed / 0 failed /
-  0 skipped; `Meadow.Linux` build with `-warnaserror` 0 warnings / 0 errors).
+  `ArduinoVentunoQV2TestFakes.cs` (full Linux unit suite: 466 passed / 0 failed /
+  0 skipped; `Meadow.Linux` build with `-warnaserror` 0 warnings / 0 errors);
+  the 58 camera tests (`LinuxUsbPhotoCameraTests.cs` 21 and
+  `LinuxUsbVideoCameraTests.cs` 37) moved with the driver to
+  `Meadow.Foundation/Source/Meadow.Foundation.Peripherals/Sensors.Camera.LinuxUsb/Tests/LinuxUsb.Unit.Tests/`.
 - [`arduino-uno-q.md`](arduino-uno-q.md) — UNO Q platform/capability
   documentation used as a structural template only; its protocol and pin facts
   do not apply to VENTUNO Q.

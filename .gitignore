@@ -4,8 +4,11 @@
 ## Get latest from https://github.com/github/gitignore/blob/main/VisualStudio.gitignore
 
 .gitignore
-*_[Tt][Oo][Dd][Oo].[Mm][Dd]
+*[Tt][Oo][Dd][Oo].[Mm][Dd]
 launchSettings.json
+AGENTS.md
+.opencode/
+.opencode
 
 # User-specific files
 *.rsuser
