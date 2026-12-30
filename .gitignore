@@ -5,6 +5,7 @@
 
 .gitignore
 *_[Tt][Oo][Dd][Oo].[Mm][Dd]
+launchSettings.json
 
 # User-specific files
 *.rsuser

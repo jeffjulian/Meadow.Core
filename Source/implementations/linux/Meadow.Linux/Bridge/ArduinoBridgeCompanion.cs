@@ -45,6 +45,41 @@ public abstract class ArduinoBridgeCompanion<TPinMode>
     private volatile bool _matrixBegun;
 
     /// <summary>
+    /// Gets a value indicating whether <see cref="MatrixBeginAsync"/> has completed successfully for this wrapper instance.
+    /// </summary>
+    protected bool IsMatrixBegun => _matrixBegun;
+
+    /// <summary>
+    /// Clears the wrapper's local matrix begun state when the sketch reports the matrix session is no longer active.
+    /// </summary>
+    protected void ResetMatrixBegun()
+    {
+        _matrixBegun = false;
+        OnMatrixStateReset();
+    }
+
+    /// <summary>
+    /// Called after the onboard LED matrix has been successfully begun.
+    /// </summary>
+    protected virtual void OnMatrixBegun()
+    {
+    }
+
+    /// <summary>
+    /// Called after the onboard LED matrix has been ended.
+    /// </summary>
+    protected virtual void OnMatrixEnded()
+    {
+    }
+
+    /// <summary>
+    /// Called when the wrapper's local matrix session state is cleared because the sketch reported that the matrix was not begun.
+    /// </summary>
+    protected virtual void OnMatrixStateReset()
+    {
+    }
+
+    /// <summary>
     /// Gets the protocol namespace implemented by the derived board companion wrapper.
     /// </summary>
     protected abstract string ProtocolNamespace { get; }
@@ -452,6 +487,7 @@ public abstract class ArduinoBridgeCompanion<TPinMode>
     {
         await CallExpectingTrueAsync(MatrixBeginMethodName, Array.Empty<object?>(), timeout, cancellationToken).ConfigureAwait(false);
         _matrixBegun = true;
+        OnMatrixBegun();
     }
 
     /// <summary>
@@ -486,6 +522,7 @@ public abstract class ArduinoBridgeCompanion<TPinMode>
         catch (BridgeRpcException ex) when (ex.Code == MatrixErrorCode)
         {
             _matrixBegun = false;
+            OnMatrixStateReset();
             throw;
         }
     }
@@ -509,6 +546,7 @@ public abstract class ArduinoBridgeCompanion<TPinMode>
         catch (BridgeRpcException ex) when (ex.Code == MatrixErrorCode)
         {
             _matrixBegun = false;
+            OnMatrixStateReset();
             throw;
         }
     }
@@ -525,6 +563,7 @@ public abstract class ArduinoBridgeCompanion<TPinMode>
     {
         await CallExpectingTrueAsync(MatrixEndMethodName, Array.Empty<object?>(), timeout, cancellationToken).ConfigureAwait(false);
         _matrixBegun = false;
+        OnMatrixEnded();
     }
 
     private void EnsureMatrixBegun(string operation)

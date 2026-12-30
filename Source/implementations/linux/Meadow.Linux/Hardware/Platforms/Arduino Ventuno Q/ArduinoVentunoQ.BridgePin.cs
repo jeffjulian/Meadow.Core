@@ -55,6 +55,9 @@ internal static class ArduinoVentunoQBridgePinInfo
 
     internal static bool IsAnalogCapable(int logicalPin) => logicalPin >= FirstAnalogPin && logicalPin <= LastAnalogPin;
 
+    // Verified VENTUNO Q variant overlay: A0/PA4 maps to dac1 channel 1 (DAC0) and A1/PA5 maps to dac1 channel 2 (DAC1), 12-bit.
+    internal static bool IsDacCapable(int logicalPin) => logicalPin == 14 || logicalPin == 15;
+
     internal static bool IsPwmCapable(int logicalPin)
     {
         // Verified VENTUNO Q variant overlay: D3 (pwm3 ch4 PB1), D5 (pwm3 ch2 PB5),
@@ -79,3 +82,4 @@ internal static class ArduinoVentunoQBridgePinInfo
 
     internal static string GetAnalogChannelName(int logicalPin) => $"A{logicalPin - FirstAnalogPin}";
 }
+

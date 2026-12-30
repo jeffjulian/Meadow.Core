@@ -82,7 +82,7 @@
                     <span class="pill">MPU: Qualcomm Dragonwing IQ8 · Ubuntu Linux</span>
                     <span class="pill orange">MCU: STM32H5F5 · Arduino Core/Zephyr</span>
                     <span class="pill green">Qwiic = I2C bus 1 · relay 0x11 · firmware 1</span>
-                    <span class="pill gray">16 RPC methods</span>
+                    <span class="pill gray">26 RPC methods</span>
                     <span class="pill gray">256-byte sketch buffer</span>
                     <span class="pill gray">64-byte binary payload cap</span>
                 </div>
@@ -334,8 +334,8 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
             <section id="rpc">
                 <h2>RPC methods</h2>
                 <p>
-                    All methods are under <code>meadow/ventunoq/v1/</code>. The companion sketch registers exactly
-                    16 handlers with <code>Bridge.provide(...)</code>. Parameters are positional MessagePack
+                    All methods are under <code>meadow/ventunoq/v1/</code>. The companion sketch registers 26
+                    handlers (16 V1 + 10 V2) with <code>Bridge.provide(...)</code>. Parameters are positional MessagePack
                     values.
                 </p>
 
@@ -412,7 +412,7 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
                             <tr>
                                 <td><code>matrix/begin</code></td>
                                 <td>none</td>
-                                <td><code>bool</code>; starts matrix session</td>
+                                <td><code>bool</code>; starts matrix session and resets grayscale bits to 0</td>
                             </tr>
                             <tr>
                                 <td><code>matrix/frame</code></td>
@@ -422,12 +422,62 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
                             <tr>
                                 <td><code>matrix/clear</code></td>
                                 <td>none</td>
-                                <td><code>bool</code>; writes 13 zero bytes</td>
+                                <td><code>bool</code>; writes a 13-byte zero binary frame</td>
                             </tr>
                             <tr>
                                 <td><code>matrix/end</code></td>
                                 <td>none</td>
-                                <td><code>bool</code>; ends session</td>
+                                <td><code>bool</code>; ends session and resets grayscale bits to 0</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/grayscale-bits</code></td>
+                                <td><code>int bits</code> (1–3; 3 bits = 8 levels)</td>
+                                <td><code>bool</code>; requires begun matrix</td>
+                            </tr>
+                            <tr>
+                                <td><code>matrix/grayscale-frame</code></td>
+                                <td><code>bin frame</code> (exactly 104 bytes; each pixel ≤ <code>(1 &lt;&lt; bits) - 1</code>)</td>
+                                <td><code>bool</code>; requires begun matrix + configured grayscale bits; wrapper <code>MatrixGrayscaleClear</code> sends 104 zero bytes</td>
+                            </tr>
+                            <tr>
+                                <td><code>dac/write</code></td>
+                                <td><code>int pin</code> (14/A0/DAC0 or 15/A1/DAC1), <code>int rawValue</code> (0–4095)</td>
+                                <td><code>bool</code>; 12-bit raw write</td>
+                            </tr>
+                            <tr>
+                                <td><code>uart/configure</code></td>
+                                <td><code>int baudRate</code> (1–4,000,000), <code>int dataBits</code> (5–8), <code>int parity</code> (0=None, 1=Odd, 2=Even), <code>int stopBits</code> (1–2)</td>
+                                <td><code>bool</code>; configures MCU <code>Serial1</code> (D0/D1)</td>
+                            </tr>
+                            <tr>
+                                <td><code>uart/write</code></td>
+                                <td><code>bin data</code> (≤ 64 bytes)</td>
+                                <td><code>int</code> bytes written (0 for empty payload)</td>
+                            </tr>
+                            <tr>
+                                <td><code>uart/read</code></td>
+                                <td><code>int length</code> (0–64)</td>
+                                <td><code>bin data</code> available bytes (non-blocking)</td>
+                            </tr>
+                            <tr>
+                                <td><code>uart/available</code></td>
+                                <td>none</td>
+                                <td><code>int</code> bytes available</td>
+                            </tr>
+                            <tr>
+                                <td><code>uart/clear</code></td>
+                                <td>none</td>
+                                <td><code>bool</code>; drains RX buffer</td>
+                            </tr>
+                            <tr>
+                                <td><code>uart/close</code></td>
+                                <td>none</td>
+                                <td><code>bool</code>; closes configured UART</td>
+                            </tr>
+                            <tr>
+                                <td><code>mcled/write</code></td>
+                                <td><code>int ledIndex</code> (0–3), <code>int channel</code> (0=red, 1=green, 2=blue), <code>bool on</code></td>
+                                <td><code>bool</code>; active-low MCU RGB LED (<code>on=true</code> drives pin LOW)</td>
                             </tr>
                         </tbody>
                     </table>
@@ -435,9 +485,11 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
 
                 <p class="small muted">
                     Pin notes: header digital pins are logical <code>0..21</code> (<code>D0..D21</code>);
-                    <code>A0..A5</code> are aliases of logical pins <code>14..19</code>. PWM-capable pins are
-                    <code>2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 21</code>. I2C bus 0 is header I2C
-                    (D20/D21), bus 1 is Qwiic, bus 2 is optional <code>Wire2</code> (shared with A5/A4).
+                    <code>A0..A5</code> are aliases of logical pins <code>14..19</code>. Verified PWM-capable
+                    pins are <code>3, 5, 6, 9, 11</code> (<code>D3</code>, <code>D5</code>, <code>D6</code>,
+                    <code>D9</code>, <code>D11</code>); <code>D10</code> is rejected with <code>1003</code>
+                    pending LED-pinmux reconciliation. I2C bus 0 is header I2C
+                    (D20/D21), bus 1 is Qwiic, bus 2 is optional <code>Wire2</code>.
                 </p>
             </section>
 
@@ -463,7 +515,7 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
                             <tr>
                                 <td><code>1002</code></td>
                                 <td>Invalid parameter</td>
-                                <td>Bad mode, duty, bus, address, length, payload over 64 bytes, or matrix frame not 13 bytes.</td>
+                                <td>Bad mode, duty, bus, address, length, payload over 64 bytes, DAC raw outside 0–4095, UART framing/chunk invalid, McLed index/channel invalid, matrix binary frame not 13 bytes, grayscale bits outside 1–3, grayscale frame not 104 bytes, or pixel above configured bit depth.</td>
                             </tr>
                             <tr>
                                 <td><code>1003</code></td>
@@ -483,7 +535,7 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
                             <tr>
                                 <td><code>1006</code></td>
                                 <td>Matrix error</td>
-                                <td>Frame/clear before <code>matrix/begin</code>.</td>
+                                <td>Frame/clear/grayscale configure/frame before <code>matrix/begin</code>, or grayscale frame before <code>matrix/grayscale-bits</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>1007</code></td>
@@ -499,6 +551,21 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
                                 <td><code>1009</code></td>
                                 <td>Bridge/handler not ready</td>
                                 <td>Bridge setup did not complete; handlers are inactive.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1010</code></td>
+                                <td>DAC error</td>
+                                <td>DAC hardware is not enabled in this VENTUNO Q core build; pin/raw validation uses 1001/1002.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1011</code></td>
+                                <td>UART error</td>
+                                <td>MCU <code>Serial1</code> is not configured/closed or a write failed/wrote short; framing validation uses 1002.</td>
+                            </tr>
+                            <tr>
+                                <td><code>1012</code></td>
+                                <td>McLed error</td>
+                                <td>MCU RGB LED pin mapping is unavailable; index/channel validation uses 1002.</td>
                             </tr>
                         </tbody>
                     </table>
@@ -518,7 +585,7 @@ relay.Relays[0].State = RelayState.Open;   // previous off before next closes</c
                     <li><strong><code>BridgeTransportException</code>:</strong> socket missing, unreachable, not permitted, or disconnected.</li>
                     <li><strong><code>BridgeTimeoutException</code>:</strong> no response within the call timeout.</li>
                     <li><strong><code>BridgeProtocolException</code>:</strong> malformed/unexpected response or result validation failure.</li>
-                    <li><strong>Local wrapper:</strong> <code>ArgumentException</code> for a frame that is not 13 bytes; <code>InvalidOperationException</code> for frame/clear before begin.</li>
+                    <li><strong>Local wrapper:</strong> <code>ArgumentException</code> for a binary frame that is not 13 bytes or a grayscale frame that is not 104 bytes / exceeds the configured level; <code>ArgumentOutOfRangeException</code> for grayscale bits outside 1–3; <code>InvalidOperationException</code> for frame/clear/grayscale configure before begin or grayscale frame before configure.</li>
                     <li><strong>Assembly loading:</strong> <code>FileNotFoundException</code>, <code>TypeLoadException</code>, or <code>MissingMethodException</code> indicate a deploy/assembly mismatch (missing <code>.deps.json</code>, missing local core DLL, or mixed <code>2.5.0</code>/<code>1.0.0.0</code> assemblies).</li>
                 </ul>
             </section>

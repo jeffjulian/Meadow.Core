@@ -2,6 +2,7 @@ using Meadow.Bridge;
 using Meadow.Hardware;
 using Meadow.Units;
 using System;
+using System.Threading;
 
 namespace Meadow;
 
@@ -20,14 +21,30 @@ public partial class ArduinoVentunoQ
     {
         private const string BoardName = "VENTUNO Q";
 
+        private readonly Action? _onDispose;
+        private int _disposedNotified;
+
         internal BridgeAnalogInputPort(
             BridgePin pin,
             ArduinoVentunoQCompanion companion,
             int sampleCount,
             TimeSpan sampleInterval,
-            Voltage referenceVoltage)
+            Voltage referenceVoltage,
+            Action? onDispose = null)
             : base(pin, companion, BoardName, sampleCount, sampleInterval, referenceVoltage)
         {
+            _onDispose = onDispose;
+        }
+
+        /// <inheritdoc/>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && Interlocked.Exchange(ref _disposedNotified, 1) == 0)
+            {
+                _onDispose?.Invoke();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

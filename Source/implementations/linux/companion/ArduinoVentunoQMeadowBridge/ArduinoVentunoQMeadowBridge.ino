@@ -40,6 +40,19 @@ static constexpr int kErrMatrixError = 1006;
 static constexpr int kErrUnsupportedBus = 1007;
 static constexpr int kErrAnalogError = 1008;
 static constexpr int kErrBridgeNotReady = 1009;
+static constexpr int kErrDacError = 1010;
+static constexpr int kErrUartError = 1011;
+static constexpr int kErrMcLedError = 1012;
+
+static constexpr int kDacResolutionBits = 12;
+static constexpr int kDacMaxRawValue = 4095;
+static constexpr int kUartMaxBaudRate = 4000000;
+static constexpr int kUartMaxChunkBytes = 64;
+static constexpr int kMcLedCount = 4;
+static constexpr int kMcLedChannelsPerGroup = 3;
+static constexpr int kMatrixGrayscaleFrameBytes = 104;
+static constexpr int kMatrixGrayscaleMaxBits = 3;
+static constexpr int kPwmResolutionBits = 8;
 
 static volatile bool gHandlersReady = false;
 
@@ -50,6 +63,8 @@ static uint32_t gSpiSpeedHz = 0;
 static bool gI2cConfigured[3] = {false, false, false};
 
 static bool gMatrixBegun = false;
+static int gMatrixGrayscaleBits = 0;
+static bool gUartConfigured = false;
 
 static bool isValidDigitalPin(int pin) {
     return pin >= 0 && pin <= kMaxDigitalPin;
@@ -73,6 +88,88 @@ static bool isPwmCapablePin(int pin) {
         default:
             return false;
     }
+}
+
+static bool isValidDacPin(int pin) {
+    return pin == 14 || pin == 15;
+}
+
+static bool isValidMcLed(int ledIndex, int channel) {
+    return ledIndex >= 0 && ledIndex < kMcLedCount &&
+           channel >= 0 && channel < kMcLedChannelsPerGroup;
+}
+
+static bool mcLedPinFor(int ledIndex, int channel, pin_size_t& outPin) {
+    if (!isValidMcLed(ledIndex, channel)) {
+        return false;
+    }
+
+    // Channel mapping matches the .NET wrapper: 0 = red, 1 = green, 2 = blue.
+    // The variant LEDx_* macros resolve to the MCU headerless LED GPIO pins.
+    switch (ledIndex) {
+        case 0:
+            outPin = (channel == 0) ? LED1_R : (channel == 1) ? LED1_G : LED1_B;
+            return true;
+        case 1:
+            outPin = (channel == 0) ? LED2_R : (channel == 1) ? LED2_G : LED2_B;
+            return true;
+        case 2:
+            outPin = (channel == 0) ? LED3_R : (channel == 1) ? LED3_G : LED3_B;
+            return true;
+        case 3:
+            outPin = (channel == 0) ? LED4_R : (channel == 1) ? LED4_G : LED4_B;
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool makeUartConfig(int dataBits, int parity, int stopBits, uint16_t& config) {
+    switch (parity) {
+        case 0: // Parity.None
+            config = SERIAL_PARITY_NONE;
+            break;
+        case 1: // Parity.Odd
+            config = SERIAL_PARITY_ODD;
+            break;
+        case 2: // Parity.Even
+            config = SERIAL_PARITY_EVEN;
+            break;
+        default:
+            // Mark/Space are not exposed by Meadow's Parity enum and ZephyrSerial
+            // silently maps unknown parity values to NONE; reject them explicitly.
+            return false;
+    }
+
+    switch (dataBits) {
+        case 5:
+            config |= SERIAL_DATA_5;
+            break;
+        case 6:
+            config |= SERIAL_DATA_6;
+            break;
+        case 7:
+            config |= SERIAL_DATA_7;
+            break;
+        case 8:
+            config |= SERIAL_DATA_8;
+            break;
+        default:
+            return false;
+    }
+
+    switch (stopBits) {
+        case 1: // StopBits.One
+            config |= SERIAL_STOP_BIT_1;
+            break;
+        case 2: // StopBits.Two
+            config |= SERIAL_STOP_BIT_2;
+            break;
+        default:
+            return false;
+    }
+
+    return true;
 }
 
 static TwoWire* i2cBusFor(int bus) {
@@ -368,12 +465,164 @@ RpcResponseWrapper<MsgPack::bin_t<uint8_t>> rpcI2cExchange(int bus, int address,
     return rpcSuccess(rx);
 }
 
+RpcResponseWrapper<bool> rpcDacWrite(int pin, int rawValue) {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (!isValidDacPin(pin)) {
+        return rpcError<bool>(kErrInvalidPin, "Invalid VENTUNO Q DAC pin (DAC0=14/A0, DAC1=15/A1)");
+    }
+    if (rawValue < 0 || rawValue > kDacMaxRawValue) {
+        return rpcError<bool>(kErrInvalidParameter, "DAC raw value must be 0..4095 (12-bit)");
+    }
+#if defined(CONFIG_DAC)
+    // analogWriteResolution is shared with PWM; temporarily select 12-bit for
+    // the DAC channel and restore the 8-bit PWM duty resolution afterward.
+    analogWriteResolution(kDacResolutionBits);
+    analogWrite(static_cast<dacPins>(pin - kFirstAnalogPin), rawValue);
+    analogWriteResolution(kPwmResolutionBits);
+    return rpcSuccess(true);
+#else
+    return rpcError<bool>(kErrDacError, "DAC hardware is not enabled in this VENTUNO Q core build");
+#endif
+}
+
+RpcResponseWrapper<bool> rpcUartConfigure(int baudRate, int dataBits, int parity, int stopBits) {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (baudRate <= 0 || baudRate > kUartMaxBaudRate) {
+        return rpcError<bool>(kErrInvalidParameter, "UART baud rate must be 1..4000000");
+    }
+    if (dataBits < 5 || dataBits > 8) {
+        return rpcError<bool>(kErrInvalidParameter, "UART data bits must be 5..8");
+    }
+    if (stopBits != 1 && stopBits != 2) {
+        return rpcError<bool>(kErrInvalidParameter, "UART stop bits must be 1 or 2 (StopBits.One/Two)");
+    }
+
+    uint16_t config = 0;
+    if (!makeUartConfig(dataBits, parity, stopBits, config)) {
+        return rpcError<bool>(kErrInvalidParameter,
+                              "UART parity must be 0=None, 1=Odd, or 2=Even; unsupported framing is rejected");
+    }
+
+    Serial1.begin(static_cast<unsigned long>(baudRate), config);
+    gUartConfigured = true;
+    return rpcSuccess(true);
+}
+
+RpcResponseWrapper<int> rpcUartWrite(MsgPack::bin_t<uint8_t> data) {
+    if (!gHandlersReady) {
+        return rpcError<int>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (data.size() > kUartMaxChunkBytes) {
+        return rpcError<int>(kErrInvalidParameter, "UART write exceeds 64-byte limit; split into chunks");
+    }
+    if (!gUartConfigured) {
+        return rpcError<int>(kErrUartError, "MCU UART Serial1 is not configured; call uart/configure first");
+    }
+    if (data.empty()) {
+        return rpcSuccess(0);
+    }
+
+    const size_t written = Serial1.write(data.data(), data.size());
+    if (written != data.size()) {
+        return rpcError<int>(kErrUartError, "MCU UART write failed");
+    }
+    Serial1.flush();
+    return rpcSuccess(static_cast<int>(written));
+}
+
+RpcResponseWrapper<MsgPack::bin_t<uint8_t>> rpcUartRead(int length) {
+    if (!gHandlersReady) {
+        return rpcError<MsgPack::bin_t<uint8_t>>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (length < 0 || length > kUartMaxChunkBytes) {
+        return rpcError<MsgPack::bin_t<uint8_t>>(kErrInvalidParameter, "UART read length must be 0..64");
+    }
+    if (!gUartConfigured) {
+        return rpcError<MsgPack::bin_t<uint8_t>>(kErrUartError,
+                                                 "MCU UART Serial1 is not configured; call uart/configure first");
+    }
+
+    MsgPack::bin_t<uint8_t> rx;
+    rx.resize(static_cast<size_t>(length));
+    size_t count = 0;
+    while (count < static_cast<size_t>(length)) {
+        const int value = Serial1.read();
+        if (value < 0) {
+            break;
+        }
+        rx[count++] = static_cast<uint8_t>(value);
+    }
+    rx.resize(count);
+    return rpcSuccess(rx);
+}
+
+RpcResponseWrapper<int> rpcUartAvailable() {
+    if (!gHandlersReady) {
+        return rpcError<int>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (!gUartConfigured) {
+        return rpcError<int>(kErrUartError, "MCU UART Serial1 is not configured; call uart/configure first");
+    }
+    return rpcSuccess(Serial1.available());
+}
+
+RpcResponseWrapper<bool> rpcUartClear() {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (!gUartConfigured) {
+        return rpcError<bool>(kErrUartError, "MCU UART Serial1 is not configured; call uart/configure first");
+    }
+    while (Serial1.available() > 0) {
+        if (Serial1.read() < 0) {
+            break;
+        }
+    }
+    return rpcSuccess(true);
+}
+
+RpcResponseWrapper<bool> rpcUartClose() {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (gUartConfigured) {
+        Serial1.end();
+    }
+    gUartConfigured = false;
+    return rpcSuccess(true);
+}
+
+RpcResponseWrapper<bool> rpcMcLedWrite(int ledIndex, int channel, bool on) {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (!isValidMcLed(ledIndex, channel)) {
+        return rpcError<bool>(kErrInvalidParameter,
+                              "MCU RGB LED index must be 0..3 and channel 0=red, 1=green, 2=blue");
+    }
+
+    pin_size_t pin = 0;
+    if (!mcLedPinFor(ledIndex, channel, pin)) {
+        return rpcError<bool>(kErrMcLedError, "MCU RGB LED pin mapping is not available");
+    }
+
+    pinMode(pin, OUTPUT);
+    // The four MCU RGB LEDs are active-low: LOW illuminates, HIGH turns off.
+    digitalWrite(pin, on ? LOW : HIGH);
+    return rpcSuccess(true);
+}
+
 RpcResponseWrapper<bool> rpcMatrixBegin() {
     if (!gHandlersReady) {
         return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
     }
     matrixBegin();
     gMatrixBegun = true;
+    gMatrixGrayscaleBits = 0;
     return rpcSuccess(true);
 }
 
@@ -409,6 +658,50 @@ RpcResponseWrapper<bool> rpcMatrixEnd() {
     }
     matrixEnd();
     gMatrixBegun = false;
+    gMatrixGrayscaleBits = 0;
+    return rpcSuccess(true);
+}
+
+RpcResponseWrapper<bool> rpcMatrixGrayscaleBits(int bits) {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (bits < 1 || bits > kMatrixGrayscaleMaxBits) {
+        return rpcError<bool>(kErrInvalidParameter, "LED matrix grayscale bits must be 1..3");
+    }
+    if (!gMatrixBegun) {
+        return rpcError<bool>(kErrMatrixError, "LED matrix has not been begun; call matrix/begin first");
+    }
+
+    matrixSetGrayscaleBits(static_cast<uint8_t>(bits));
+    gMatrixGrayscaleBits = bits;
+    return rpcSuccess(true);
+}
+
+RpcResponseWrapper<bool> rpcMatrixGrayscaleFrame(MsgPack::bin_t<uint8_t> frame) {
+    if (!gHandlersReady) {
+        return rpcError<bool>(kErrBridgeNotReady, "Bridge setup did not complete");
+    }
+    if (frame.size() != kMatrixGrayscaleFrameBytes) {
+        return rpcError<bool>(kErrInvalidParameter, "LED matrix grayscale frame must be exactly 104 bytes");
+    }
+    if (!gMatrixBegun) {
+        return rpcError<bool>(kErrMatrixError, "LED matrix has not been begun; call matrix/begin first");
+    }
+    if (gMatrixGrayscaleBits == 0) {
+        return rpcError<bool>(kErrMatrixError,
+                              "LED matrix grayscale depth is not configured; call matrix/grayscale-bits first");
+    }
+
+    const int maxLevel = (1 << gMatrixGrayscaleBits) - 1;
+    for (size_t i = 0; i < frame.size(); ++i) {
+        if (static_cast<int>(frame[i]) > maxLevel) {
+            return rpcError<bool>(kErrInvalidParameter,
+                                  "LED matrix grayscale pixel exceeds the configured bit depth");
+        }
+    }
+
+    matrixGrayscaleWrite(frame.data());
     return rpcSuccess(true);
 }
 
@@ -444,6 +737,16 @@ void setup() {
     registered = Bridge.provide("meadow/ventunoq/v1/matrix/frame", rpcMatrixFrame) && registered;
     registered = Bridge.provide("meadow/ventunoq/v1/matrix/clear", rpcMatrixClear) && registered;
     registered = Bridge.provide("meadow/ventunoq/v1/matrix/end", rpcMatrixEnd) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/dac/write", rpcDacWrite) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/uart/configure", rpcUartConfigure) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/uart/write", rpcUartWrite) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/uart/read", rpcUartRead) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/uart/available", rpcUartAvailable) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/uart/clear", rpcUartClear) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/uart/close", rpcUartClose) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/mcled/write", rpcMcLedWrite) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/matrix/grayscale-bits", rpcMatrixGrayscaleBits) && registered;
+    registered = Bridge.provide("meadow/ventunoq/v1/matrix/grayscale-frame", rpcMatrixGrayscaleFrame) && registered;
 
     if (!registered) {
         gHandlersReady = false;

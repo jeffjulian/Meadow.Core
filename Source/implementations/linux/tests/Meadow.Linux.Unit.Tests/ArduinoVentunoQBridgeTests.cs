@@ -134,7 +134,15 @@ public class ArduinoVentunoQBridgeTests
         var analogChannel = Assert.Single(a0.SupportedChannels!.OfType<IAnalogChannelInfo>());
         Assert.Equal(12, analogChannel.Precision);
         Assert.True(analogChannel.InputCapable);
-        Assert.False(analogChannel.OutputCapable);
+        Assert.True(analogChannel.OutputCapable);
+
+        var a1 = Assert.IsType<ArduinoVentunoQ.BridgePin>(platform.GetPin("A1"));
+        var a1Channel = Assert.Single(a1.SupportedChannels!.OfType<IAnalogChannelInfo>());
+        Assert.True(a1Channel.OutputCapable);
+
+        var a2 = Assert.IsType<ArduinoVentunoQ.BridgePin>(platform.GetPin("A2"));
+        var a2Channel = Assert.Single(a2.SupportedChannels!.OfType<IAnalogChannelInfo>());
+        Assert.False(a2Channel.OutputCapable);
 
         var d4 = Assert.IsType<ArduinoVentunoQ.BridgePin>(platform.GetPin("D4"));
         Assert.False(d4.IsPwmCapable);

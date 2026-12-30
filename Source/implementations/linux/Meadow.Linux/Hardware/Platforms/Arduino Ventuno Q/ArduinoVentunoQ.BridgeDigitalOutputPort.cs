@@ -1,5 +1,7 @@
 using Meadow.Bridge;
 using Meadow.Hardware;
+using System;
+using System.Threading;
 
 namespace Meadow;
 
@@ -19,13 +21,29 @@ public partial class ArduinoVentunoQ
     /// </remarks>
     public class BridgeDigitalOutputPort : ArduinoBridgeDigitalOutputPort<ArduinoVentunoQPinMode>
     {
+        private readonly Action? _onDispose;
+        private int _disposedNotified;
+
         internal BridgeDigitalOutputPort(
             BridgePin pin,
             ArduinoVentunoQCompanion companion,
             bool initialState,
-            OutputType initialOutputType)
+            OutputType initialOutputType,
+            Action? onDispose = null)
             : base(pin, companion, initialState, initialOutputType, ArduinoVentunoQPinMode.Output)
         {
+            _onDispose = onDispose;
+        }
+
+        /// <inheritdoc/>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && Interlocked.Exchange(ref _disposedNotified, 1) == 0)
+            {
+                _onDispose?.Invoke();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

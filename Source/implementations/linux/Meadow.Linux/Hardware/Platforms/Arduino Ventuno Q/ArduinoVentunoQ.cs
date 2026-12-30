@@ -18,12 +18,24 @@ namespace Meadow;
 /// <see cref="DeviceCapabilities"/> describes the Linux MPU path, not the full MCU-capable board; use
 /// <c>BridgeStatus</c> for Bridge availability.
 /// </summary>
-public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinMode, ArduinoVentunoQCompanion, ArduinoVentunoQBridgeStatus>
+public partial class ArduinoVentunoQ :
+    ArduinoBridgePlatform<ArduinoVentunoQPinMode, ArduinoVentunoQCompanion, ArduinoVentunoQBridgeStatus>,
+    IAnalogOutputController,
+    ICanController
 {
     private const string ReservedSerialPortPath = "/dev/ttySTM0";
     private const int MaxSupportedI2cBus = 2;
 
     private readonly DeviceCapabilities _capabilities;
+    private readonly object _pinUsageLock = new();
+    private readonly Dictionary<int, int> _analogInputReservations = new();
+    private readonly Dictionary<int, int> _dacReservations = new();
+    private readonly Dictionary<int, int> _uartGpioReservations = new();
+    private bool _mcuUartSessionActive;
+    private readonly object _userButtonGpiodLock = new();
+    private readonly Func<Gpiod?>? _userButtonGpiodFactory;
+    private Gpiod? _userButtonGpiod;
+    private readonly Func<ISocketCanTransport> _socketCanTransportFactory;
 
     /// <inheritdoc/>
     public ArduinoVentunoQPinout Pins { get; }
@@ -45,6 +57,8 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
     {
         Pins = new ArduinoVentunoQPinout { Controller = this };
         _capabilities = CreateCapabilities();
+        _userButtonGpiodFactory = null;
+        _socketCanTransportFactory = static () => new LinuxSocketCanTransport();
     }
 
     /// <summary>
@@ -66,6 +80,20 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
     /// <param name="model">The device-tree model string to validate.</param>
     /// <param name="bridgeProbeFactory">Factory used by <c>Initialize</c> / <c>TryInitializeBridge</c> to create a companion wrapper, or <c>null</c> to leave Bridge probing disabled.</param>
     internal ArduinoVentunoQ(string? compatible, string? model, Func<ArduinoVentunoQCompanion?>? bridgeProbeFactory)
+        : this(compatible, model, bridgeProbeFactory, gpiodFactory: null, socketCanTransportFactory: null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ArduinoVentunoQ"/> class using explicit hardware seams.
+    /// Intended for hardware-free unit tests of the Linux user button and SocketCAN transport.
+    /// </summary>
+    internal ArduinoVentunoQ(
+        string? compatible,
+        string? model,
+        Func<ArduinoVentunoQCompanion?>? bridgeProbeFactory,
+        Func<Gpiod?>? gpiodFactory = null,
+        Func<ISocketCanTransport>? socketCanTransportFactory = null)
         : base(
             CreateValidatedDeviceInformation(compatible, model, loadHostInfo: false),
             initializeHostResources: false,
@@ -75,6 +103,8 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
     {
         Pins = new ArduinoVentunoQPinout { Controller = this };
         _capabilities = CreateCapabilities();
+        _userButtonGpiodFactory = gpiodFactory;
+        _socketCanTransportFactory = socketCanTransportFactory ?? (static () => new LinuxSocketCanTransport());
     }
 
     private static ArduinoVentunoQDeviceInfo CreateValidatedDeviceInformation()
@@ -178,6 +208,17 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
         }
         catch (KeyNotFoundException ex)
         {
+            var extendedPin = Pins.ResolveExtendedPin(pinName);
+            if (extendedPin != null)
+            {
+                return extendedPin;
+            }
+
+            if (HatHeader.TryParseHatPinName(pinName, out var hatPinNumber))
+            {
+                HatHeader.ValidateFunction(hatPinNumber, HatPinFunction.Gpio);
+            }
+
             var available = string.Join(", ", Pins.AllPins.Select(p => p.Name));
             var status = BridgeStatus;
             var bridgeState = status.State switch
@@ -210,6 +251,26 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
             return ledPin.CreateOutputPort(initialState);
         }
 
+        if (pin is ArduinoVentunoQ.McLedPin mcLedPin)
+        {
+            if (initialOutputType != OutputType.PushPull)
+            {
+                throw new PlatformNotSupportedException(
+                    $"Arduino VENTUNO Q MCU RGB LED pin '{mcLedPin.Name}' supports push-pull output only; " +
+                    $"requested output type '{initialOutputType}' is not supported.");
+            }
+
+            ValidateMcLedPin(mcLedPin);
+            var mcCompanion = RequireCompanion("MCU RGB LED output");
+            return new ArduinoVentunoQ.McLedOutputPort(mcLedPin, mcCompanion, initialState, initialOutputType);
+        }
+
+        if (pin is ArduinoVentunoQ.UserButtonPin userButtonPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{userButtonPin.Name}' is the Linux-owned VENTUNO Q user button and is input-only; digital output is not supported.");
+        }
+
         if (pin is ArduinoVentunoQ.BridgePin bridgePin)
         {
             if (initialOutputType != OutputType.PushPull)
@@ -219,11 +280,34 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
                     $"requested output type '{initialOutputType}' is not supported by the companion sketch.");
             }
 
-            return new ArduinoVentunoQ.BridgeDigitalOutputPort(
-                bridgePin,
-                RequireCompanion("Digital output"),
-                initialState,
-                initialOutputType);
+            ThrowIfMcuUartConflictForGpio(bridgePin, "Digital output");
+            var companion = RequireCompanion("Digital output");
+
+            Action? onDispose = null;
+            if (IsMcuUartGpioPin(bridgePin.LogicalPin))
+            {
+                ReserveUartGpioPin(bridgePin, "Digital output");
+                onDispose = () => ReleaseUartGpioPin(bridgePin.LogicalPin);
+            }
+
+            try
+            {
+                return new ArduinoVentunoQ.BridgeDigitalOutputPort(
+                    bridgePin,
+                    companion,
+                    initialState,
+                    initialOutputType,
+                    onDispose);
+            }
+            catch
+            {
+                if (IsMcuUartGpioPin(bridgePin.LogicalPin))
+                {
+                    ReleaseUartGpioPin(bridgePin.LogicalPin);
+                }
+
+                throw;
+            }
         }
 
         throw new PlatformNotSupportedException(
@@ -242,14 +326,58 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
     /// <inheritdoc/>
     public override IDigitalInputPort CreateDigitalInputPort(IPin pin, ResistorMode resistorMode)
     {
+        if (pin is ArduinoVentunoQ.UserButtonPin userButtonPin)
+        {
+            _ = ArduinoVentunoQ.UserButtonInputPort.NormalizeResistorMode(resistorMode);
+            if (!string.Equals(userButtonPin.Chip, UserButtonGpioChip, StringComparison.Ordinal) ||
+                userButtonPin.Offset != UserButtonGpioOffset)
+            {
+                throw new PlatformNotSupportedException(
+                    $"Pin '{userButtonPin.Name}' is not the verified Arduino VENTUNO Q user button mapping " +
+                    $"('{UserButtonGpioChip}' line {UserButtonGpioOffset}); using other GPIO chips/lines is not supported.");
+            }
+
+            var gpiod = GetUserButtonGpiod();
+            return new ArduinoVentunoQ.UserButtonInputPort(gpiod, userButtonPin, resistorMode);
+        }
+
+        if (pin is ArduinoVentunoQ.McLedPin mcLedPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{mcLedPin.Name}' is an active-low MCU RGB LED output channel and supports digital output only; " +
+                "digital input is not supported and never falls back to Linux sysfs/gpiod.");
+        }
+
         if (pin is ArduinoVentunoQ.BridgePin bridgePin)
         {
             _ = ArduinoVentunoQ.BridgeDigitalInputPort.MapResistorMode(resistorMode);
+            ThrowIfMcuUartConflictForGpio(bridgePin, "Digital input");
             var companion = RequireCompanion("Digital input");
-            return new ArduinoVentunoQ.BridgeDigitalInputPort(
-                bridgePin,
-                companion,
-                resistorMode);
+
+            Action? onDispose = null;
+            if (IsMcuUartGpioPin(bridgePin.LogicalPin))
+            {
+                ReserveUartGpioPin(bridgePin, "Digital input");
+                onDispose = () => ReleaseUartGpioPin(bridgePin.LogicalPin);
+            }
+
+            try
+            {
+                return new ArduinoVentunoQ.BridgeDigitalInputPort(
+                    bridgePin,
+                    companion,
+                    resistorMode,
+                    onDispose);
+            }
+            catch
+            {
+                if (IsMcuUartGpioPin(bridgePin.LogicalPin))
+                {
+                    ReleaseUartGpioPin(bridgePin.LogicalPin);
+                }
+
+                throw;
+            }
         }
 
         throw CreateGpioNotSupportedException(pin, "Digital input");
@@ -306,6 +434,11 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
     /// <inheritdoc/>
     public override ISerialPort CreateSerialPort(SerialPortName portName, int baudRate = 9600, int dataBits = 8, Parity parity = Parity.None, StopBits stopBits = StopBits.One, int readBufferSize = 1024)
     {
+        if (portName == null)
+        {
+            throw new ArgumentNullException(nameof(portName));
+        }
+
         if (IsReservedSerialPort(portName.SystemName))
         {
             throw new PlatformNotSupportedException(
@@ -313,8 +446,45 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
                 "(-> /dev/ttyACM0) and it must not be opened directly. Use the Arduino Bridge / MCU sketch instead.");
         }
 
+        if (IsMcuUartPortName(portName.SystemName))
+        {
+            ArduinoVentunoQ.BridgeUartSerialPort.ValidateFraming(baudRate, dataBits, parity, stopBits);
+            if (readBufferSize <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(readBufferSize), readBufferSize, "Receive buffer size must be greater than zero.");
+            }
+
+            ThrowIfMcuUartConflictForPort();
+            var companion = RequireCompanion("MCU UART");
+            return new ArduinoVentunoQ.BridgeUartSerialPort(
+                companion,
+                portName,
+                baudRate,
+                dataBits,
+                parity,
+                stopBits,
+                readBufferSize,
+                AcquireMcuUartSession,
+                ReleaseMcuUartSession);
+        }
+
         return base.CreateSerialPort(portName, baudRate, dataBits, parity, stopBits, readBufferSize);
     }
+
+    internal static bool IsMcuUartPortName(string? systemName)
+    {
+        if (string.IsNullOrWhiteSpace(systemName))
+        {
+            return false;
+        }
+
+        var name = systemName.Trim();
+        return string.Equals(name, "Serial1", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(name, "D0", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(name, "D1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsMcuUartGpioPin(int logicalPin) => logicalPin == 0 || logicalPin == 1;
 
     internal static bool IsReservedSerialPort(string? systemName)
     {
@@ -367,6 +537,21 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
             return new PlatformNotSupportedException(
                 $"Pin '{ledPin.Name}' is a Linux LED class device ('{ledPin.LedClassName}') on the Arduino VENTUNO Q and supports digital output only; " +
                 $"{operation} is not supported for LED pins.");
+        }
+
+        if (pin is ArduinoVentunoQ.UserButtonPin userButtonPin)
+        {
+            return new PlatformNotSupportedException(
+                $"Pin '{userButtonPin.Name}' is the Linux-owned input-only Arduino VENTUNO Q user button ('{userButtonPin.Chip}' line {userButtonPin.Offset}); " +
+                $"{operation} is not supported. Interrupts, edge detection, debounce, and bi-directional use remain unsupported until hardware-verified; " +
+                "poll the button through a Bridge-free Linux gpiod digital input port instead.");
+        }
+
+        if (pin is ArduinoVentunoQ.McLedPin mcLedPin)
+        {
+            return new PlatformNotSupportedException(
+                $"Pin '{mcLedPin.Name}' is an active-low MCU RGB LED output channel on the Arduino VENTUNO Q and supports binary digital output only; " +
+                $"{operation} is not supported, and brightness/PWM/color-mixing APIs are not provided by the companion sketch.");
         }
 
         return new PlatformNotSupportedException(
@@ -511,8 +696,24 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
         ValidateAnalogCapable(bridgePin);
         var reference = voltageReference ?? new Voltage(3.3d, Voltage.UnitType.Volts);
         ValidateAnalogReference(reference);
+        ThrowIfDacConflict(bridgePin, "Analog input");
         var companion = RequireCompanion("Analog input");
-        return CreateBridgeAnalogInputPort(bridgePin, companion, sampleCount: 1, sampleInterval: TimeSpan.Zero, reference);
+        ReserveAnalogInputPin(bridgePin);
+        try
+        {
+            return CreateBridgeAnalogInputPort(
+                bridgePin,
+                companion,
+                sampleCount: 1,
+                sampleInterval: TimeSpan.Zero,
+                reference,
+                () => ReleaseAnalogInputPin(bridgePin.LogicalPin));
+        }
+        catch
+        {
+            ReleaseAnalogInputPin(bridgePin.LogicalPin);
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -540,8 +741,24 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
         }
 
         ValidateAnalogReference(voltageReference);
+        ThrowIfDacConflict(bridgePin, "Analog input");
         var companion = RequireCompanion("Analog input");
-        return CreateBridgeAnalogInputPort(bridgePin, companion, sampleCount, sampleInterval, voltageReference);
+        ReserveAnalogInputPin(bridgePin);
+        try
+        {
+            return CreateBridgeAnalogInputPort(
+                bridgePin,
+                companion,
+                sampleCount,
+                sampleInterval,
+                voltageReference,
+                () => ReleaseAnalogInputPin(bridgePin.LogicalPin));
+        }
+        catch
+        {
+            ReleaseAnalogInputPin(bridgePin.LogicalPin);
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -581,16 +798,124 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
             bridgePins.Add(bridgePin);
         }
 
+        foreach (var bridgePin in bridgePins)
+        {
+            ThrowIfDacConflict(bridgePin, "Analog input");
+        }
+
         var companion = RequireCompanion("Analog input");
         var ports = new List<IAnalogInputPort>(bridgePins.Count);
         var reference = new Voltage(3.3d, Voltage.UnitType.Volts);
         foreach (var bridgePin in bridgePins)
         {
-            var port = CreateBridgeAnalogInputPort(bridgePin, companion, sampleCount: 1, sampleInterval: TimeSpan.Zero, reference);
-            ports.Add(port);
+            ReserveAnalogInputPin(bridgePin);
+            try
+            {
+                var port = CreateBridgeAnalogInputPort(
+                    bridgePin,
+                    companion,
+                    sampleCount: 1,
+                    sampleInterval: TimeSpan.Zero,
+                    reference,
+                    () => ReleaseAnalogInputPin(bridgePin.LogicalPin));
+                ports.Add(port);
+            }
+            catch
+            {
+                ReleaseAnalogInputPin(bridgePin.LogicalPin);
+                foreach (var created in ports)
+                {
+                    (created as IDisposable)?.Dispose();
+                }
+
+                throw;
+            }
         }
 
         return new ArduinoVentunoQ.BridgeAnalogInputArray(ports);
+    }
+
+    /// <inheritdoc/>
+    public IAnalogOutputPort CreateAnalogOutputPort(IPin pin)
+    {
+        if (pin == null)
+        {
+            throw new ArgumentNullException(nameof(pin));
+        }
+
+        if (pin is LinuxLedPin ledPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{ledPin.Name}' is a Linux LED class device ('{ledPin.LedClassName}') and supports digital output only; " +
+                "analog output is not supported for LED pins.");
+        }
+
+        if (pin is ArduinoVentunoQ.UserButtonPin userButtonPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{userButtonPin.Name}' is the Linux-owned input-only Arduino VENTUNO Q user button and is not a DAC-capable pin.");
+        }
+
+        if (pin is ArduinoVentunoQ.McLedPin mcLedPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{mcLedPin.Name}' is an MCU RGB LED output channel and is not a DAC-capable pin; " +
+                "DAC outputs are limited to A0/DAC0 (logical pin 14) and A1/DAC1 (logical pin 15).");
+        }
+
+        if (pin is not ArduinoVentunoQ.BridgePin bridgePin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Analog output is not supported for pin '{pin.Name}' on the Arduino VENTUNO Q. " +
+                "Only A0/DAC0 (logical pin 14) and A1/DAC1 (logical pin 15) are DAC-capable MCU pins reachable through " +
+                "the Arduino Bridge / MCU companion sketch; no Linux IIO/GPIO fallback is available.");
+        }
+
+        ValidateDacCapable(bridgePin);
+        ThrowIfAnalogInputConflict(bridgePin, "Analog output");
+        var companion = RequireCompanion("Analog output");
+        ReserveDacPin(bridgePin);
+        try
+        {
+            return new ArduinoVentunoQ.BridgeAnalogOutputPort(
+                bridgePin,
+                companion,
+                () => ReleaseDacPin(bridgePin.LogicalPin));
+        }
+        catch
+        {
+            ReleaseDacPin(bridgePin.LogicalPin);
+            throw;
+        }
+    }
+
+    private static void ValidateDacCapable(BridgePin pin)
+    {
+        if (!ArduinoVentunoQBridgePinInfo.IsDacCapable(pin.LogicalPin))
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{pin.Name}' (logical pin {pin.LogicalPin}) is not DAC-capable on the Arduino VENTUNO Q. " +
+                "DAC outputs are limited to A0/DAC0 (logical pin 14) and A1/DAC1 (logical pin 15).");
+        }
+    }
+
+    private static void ValidateMcLedPin(ArduinoVentunoQ.McLedPin pin)
+    {
+        if (pin.LedIndex < 0 || pin.LedIndex >= ArduinoVentunoQCompanion.McRgbLedCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(pin),
+                pin.LedIndex,
+                $"VENTUNO Q MCU RGB LED index must be in the range 0..{ArduinoVentunoQCompanion.McRgbLedCount - 1}.");
+        }
+
+        if (pin.Channel < 0 || pin.Channel >= ArduinoVentunoQCompanion.McRgbLedChannelsPerGroup)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(pin),
+                pin.Channel,
+                $"VENTUNO Q MCU RGB LED channel must be in the range 0..{ArduinoVentunoQCompanion.McRgbLedChannelsPerGroup - 1} (0 = red, 1 = green, 2 = blue).");
+        }
     }
 
     /// <inheritdoc/>
@@ -601,6 +926,19 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
             throw new PlatformNotSupportedException(
                 $"Pin '{ledPin.Name}' is a Linux LED class device ('{ledPin.LedClassName}') and supports digital output only; " +
                 "PWM output is owned by the STM32H5F5 MCU and requires initialized Arduino Bridge / MCU sketch support." + FormatBridgeUnavailableSuffix());
+        }
+
+        if (pin is ArduinoVentunoQ.McLedPin mcLedPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{mcLedPin.Name}' is an MCU RGB LED channel on the Arduino VENTUNO Q and supports binary active-low digital output only; " +
+                "brightness/PWM control is not supported by the companion sketch.");
+        }
+
+        if (pin is ArduinoVentunoQ.UserButtonPin userButtonPin)
+        {
+            throw new PlatformNotSupportedException(
+                $"Pin '{userButtonPin.Name}' is the Linux-owned input-only user button and does not support PWM output.");
         }
 
         if (pin is ArduinoVentunoQ.BridgePin bridgePin)
@@ -621,10 +959,16 @@ public partial class ArduinoVentunoQ : ArduinoBridgePlatform<ArduinoVentunoQPinM
         throw CreatePwmNotSupportedException();
     }
 
-    private static ArduinoVentunoQ.BridgeAnalogInputPort CreateBridgeAnalogInputPort(BridgePin pin, ArduinoVentunoQCompanion companion, int sampleCount, TimeSpan sampleInterval, Voltage reference)
+    private static ArduinoVentunoQ.BridgeAnalogInputPort CreateBridgeAnalogInputPort(
+        BridgePin pin,
+        ArduinoVentunoQCompanion companion,
+        int sampleCount,
+        TimeSpan sampleInterval,
+        Voltage reference,
+        Action? onDispose = null)
     {
         ValidateAnalogCapable(pin);
-        return new ArduinoVentunoQ.BridgeAnalogInputPort(pin, companion, sampleCount, sampleInterval, reference);
+        return new ArduinoVentunoQ.BridgeAnalogInputPort(pin, companion, sampleCount, sampleInterval, reference, onDispose);
     }
 
     private static void ValidateAnalogCapable(BridgePin pin)
