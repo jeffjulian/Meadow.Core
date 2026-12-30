@@ -9,15 +9,19 @@ matrix and relay+matrix samples, deploy scripts, and mock-transport tests are
 implemented. Phase 2 (`VENT-101`..`VENT-109`) added the V2 MCU DAC, MCU UART,
 MCU RGB LEDs, matrix grayscale, Linux user button, 40-pin HAT guards, SocketCAN
 transport, capability validation, and documentation updates under the same
-separate `meadow/ventunoq/v1` protocol namespace. As of 2026-12-29,
-`Meadow.Linux` builds with `-warnaserror` (0 warnings / 0 errors), and the Linux
-unit suite reports **466 passed / 0 failed / 0 skipped**; the V2 companion
-sketch compiled with `arduino-cli compile --profile default` (latest 150,900
-bytes flash / 14%, 57,368 bytes RAM / 21% after the 7-bit UART parity-mask fix)
-and flashed cleanly via OpenOCD `flash_sketch.cfg`.
+separate `meadow/ventunoq/v1` protocol namespace. A Linux MPU-side USB camera
+capture path (`LinuxUsbPhotoCamera : IPhotoCamera` using V4L2 P/Invoke and the
+`ArduinoVentunoQUsbCamera` sample) is implemented without MCU/Bridge RPCs or
+`Meadow.Contracts` changes. As of 2026-12-30, `Meadow.Linux` builds with
+`-warnaserror` (0 warnings / 0 errors), and the Linux unit suite reports
+**487 passed / 0 failed / 0 skipped**; the V2 companion sketch compiled with
+`arduino-cli compile --profile default` (latest 150,900 bytes flash / 14%,
+57,368 bytes RAM / 21% after the 7-bit UART parity-mask fix) and flashed
+cleanly via OpenOCD `flash_sketch.cfg`.
 
 Live hardware evidence recorded on 2026-12-28 (V1) and 2026-12-29/30 (V2
-probe, UART loopback, visual sweep, relay cycle, and SocketCAN loopback):
+probe, UART loopback, visual sweep, relay cycle, SocketCAN loopback, and USB
+camera capture):
 
 - The full LED matrix sample deployment flow was verified end-to-end: publishing/
   staging, companion compilation with `--profile default`, OpenOCD flashing via
@@ -106,11 +110,28 @@ probe, UART loopback, visual sweep, relay cycle, and SocketCAN loopback):
   `/gpio-keys/sleep-button` is label `Sleep Button`, `linux,code 0x8e`,
   gpiochip2 pin 69, active-high, wakeup. `/proc/bus/input/devices` shows the
   `gpio-keys` keyboard (`event0`).
+- Live USB camera capture (2026-12-30): an attached USB UVC camera is bound to
+  `uvcvideo`, with capture node `/dev/video0` and metadata node `/dev/video1`
+  (also reachable through `/dev/v4l/by-id` on the host). `/dev/video32` and
+  `/dev/video33` are Qualcomm Iris VPU mem2mem codec nodes
+  (`msm_vidc_v4l2`, `qcom,qcs8300-iris`), not cameras. The Meadow
+  `LinuxUsbPhotoCamera` implementation and `ArduinoVentunoQUsbCamera` sample
+  ran in a root .NET 8 runtime container with
+  `--device /dev/video0:/dev/video0:rwm` (no `--privileged`) and logged
+  `Captured 1280x720 MJPG frame (49949 bytes JPEG)` / `Saved capture to
+  /output/capture.jpg` with exit code `0`. The retrieved file was a valid
+  1280x720 JPEG decoded on the host, and visual inspection showed a real dim
+  indoor scene with a bright window/blinds background and dark foreground
+  (exposure/camera controls were not tuned). Explicit error paths were also
+  live-verified: a missing device node (`/dev/video99`) produced
+  `FileNotFoundException` and exit code `1`, and the `/dev/video1` metadata
+  node produced `NotSupportedException` (capabilities `0x04A00000`, not a video
+  capture device) and exit code `1`.
 
 The remaining hardware-verification blockers are: SPI electrical/external
 protocol checks beyond the verified D11↔D12 loopback and ADC/PWM electrical calibration;
-timeout/disconnect and `1008`/`1009` live paths; the Arduino App Lab/IDE-managed
-deployment flow; calibrated DAC voltage (DMM/scope) rather than ADC readback;
+timeout/disconnect and `1008`/`1009` live paths; calibrated DAC voltage
+(DMM/scope) rather than ADC readback;
 remaining visual details (matrix orientation direction and per-level intensity
 linearity, McLed brightness/PWM capability and boot state, and external relay
 contact continuity beyond observed switching); physical Linux user-button press/release is verified via
@@ -120,9 +141,12 @@ driver owns `gpiochip2` lines `79` and `69`; live gpiod access was verified to
 fail explicitly as busy, and the 60 ms debounce is device-tree-configured rather
 than separately measured); the complete 40-pin HAT mapping; and
 CAN external transceiver/two-node tests (the internal SocketCAN loopback path
-passed 17/17 and `can0` was restored to `DOWN`/`STOPPED`). Unless explicitly
-noted, implemented rows in the support matrix are mock-tested and not yet
-live-verified beyond the cited facts and live evidence above. See
+passed 17/17 and `can0` was restored to `DOWN`/`STOPPED`); and USB camera
+follow-ups (MJPEG/JPEG only with no YUYV conversion, no camera-control/exposure
+tuning, single still frame per run, and App Lab camera device passthrough not
+yet verified). Unless explicitly noted, implemented rows in the support matrix
+are mock-tested and not yet live-verified beyond the cited facts and live
+evidence above. See
 [`VENTUNO_TODO.md`](../../../VENTUNO_TODO.md) for task-level acceptance status.
 
 ## Scope and ownership model
@@ -556,15 +580,54 @@ until the mapping is verified.
   bring-up, transceiver loopback, and two-node traffic remain open**; no
   hardware CAN frames were exchanged.
 - **Storage/media:** eMMC (`mmcblk0`) and loop devices are present;
-  `/dev/video32` and `/dev/video33` exist (`root:video 0660`). Treat these as
-  OS-managed, not Meadow MCU features.
+  `/dev/video32` and `/dev/video33` exist (`root:video 0660`) and are Qualcomm
+  Iris VPU mem2mem codec nodes (`msm_vidc_v4l2`, `qcom,qcs8300-iris`), not
+  camera capture nodes.
+- **USB camera (verified 2026-12-30):** an attached USB UVC camera bound to
+  `uvcvideo` exposes `/dev/video0` as the video-capture/streaming node and
+  `/dev/video1` as the index1 metadata node; the host exposes
+  `/dev/v4l/by-id` and `/dev/v4l/by-path` symlinks to `/dev/video0`. The camera
+  advertises MJPEG (including 1280x720 and other modes up to 4656x3496) and
+  YUY2 (640x480, 320x240). Meadow captures MJPEG frames unchanged as JPEG via
+  `LinuxUsbPhotoCamera` (V4L2 P/Invoke, no GStreamer/FFmpeg/`v4l2-ctl` or other
+  auxiliary tool, no MCU/Bridge RPC); raw YUYV is rejected explicitly. The
+  camera remains an OS-managed MPU/USB resource, not an MCU peripheral or a
+  `Device.Capabilities` entry; container access requires an explicit
+  `--device` mapping.
 
 ### 8. App Lab conventions
 
 - App layout: `app.yaml` (name/icon/description/bricks), `python/main.py`
   (required entry point ending in `App.run()`), optional
   `python/requirements.txt`, optional `sketch/sketch.ino` + `sketch/sketch.yaml`,
-  optional `assets/`, and build output `.cache/` (do not edit; gitignore it).
+  optional `assets/`, optional local bricks under `bricks/<name>/`, and build
+  output `.cache/` (do not edit; gitignore it).
+- Local bricks: each brick under `bricks/<name>/` has `brick_config.yaml`
+  (`id`, `name`, optional description) and optional `brick_compose.yaml` with
+  `services:`. `app.yaml` lists a brick by id (or a mapping with
+  `version`/`model`/`variables`/`devices`). App Lab renders the app compose from
+  the app, brick, and service compose files, sets the main/brick container user
+  (`1000:1000`) and standard `group_add`, and resolves relative bind mounts
+  (for example `./publish:/app:ro` inside the brick) to the staged app or
+  installed release directory.
+- **Verified local-brick sidecar flow for .NET/Meadow (2026-12-30):** a local
+  brick can run a published Meadow app as a sidecar container while the required
+  Python launcher stays idle. The fireworks sample templates
+  (`samples/ArduinoVentunoQFireworksMatrix/applab/`) were started with
+  `arduino-app-cli app start <app-dir>`: App Lab started both `main` and the
+  `fireworks` brick using a board `.NET 8` runtime image, injected `group_add`
+  including `127` (`arduino-router`), mounted the brick `publish/` directory
+  read-only at `/app` plus `/sys/firmware/devicetree/base` at
+  `/run/meadow/device-tree` and the router socket, and the sidecar logged
+  `Bridge state: Available`, protocol `meadow/ventunoq/v1`, companion
+  available, and the 305-frame fireworks loop.
+  `arduino-app-cli app build . --target ventunoq` produced a gzip-tar `.ard`
+  release containing the frozen compose files and `publish/` output;
+  `arduino-app-cli app install <release>.ard --yes --no-prepare` installed it
+  under the CLI releases directory, and starting from the release path ran the
+  same Bridge/fireworks path. The app was stopped afterward. Running as
+  `1000:1000` logs a non-fatal `/meadow` Cloud-services permission warning; the
+  sample disables Meadow cloud and the Bridge/matrix path is unaffected.
 - Only one app runs at a time; `app start` implicitly stops a running app.
 - CLI commands include `app new` (optional sketch), `app build --target
   unoq|ventunoq` (builds a release archive), `app details`, `app ps`, `app
@@ -608,7 +671,8 @@ hardware-verified merely because mock tests pass.
 | Internal Linux buses | Reserved | reserved | `/dev/i2c-12`, `/dev/i2c-13`, `/dev/i2c-14` are `root:root 0600`; there is no host `/dev/spidev*`; they are not exposed as Arduino headers or Qwiic. |
 | Wire vs SPI controller mapping | MCU Bridge + verified mapping | verified + mock-tested | `Wire` = `i2c4` (D20 SCL/D21 SDA), `Wire1` = `i2c3` Qwiic, `Wire2` = `i2c2`; header `SPI` = `spi2` bus 0 (D10–D13). `SPI1`/`spi3` is not exposed. Live `i2c/configure` accepted buses 0-2 and rejected bus 3 (`1007`); live `spi/configure` accepted bus 0 and rejected bus 1 (`1007`). |
 | SocketCAN transport | Linux MPU (SocketCAN) | mock-tested; internal SocketCAN loopback live-verified (17/17); external transceiver/two-node open | `ArduinoVentunoQ : ICanController` implements `CreateCanBus(CanBitrate, int busNumber)` over `LinuxSocketCanTransport`/`LinuxSocketCanSocket`. Discovery scans sysfs `type == 280`, sorts by ifindex/name, requires up/MTU (`CanFdMtu = 72`, `ClassicCanMtu = 16`), enables error reporting, and maps errno to explicit exceptions. `SocketCanBus` (from sibling `Meadow.Contracts` interfaces) supports standard/extended data/RTR frames, classic `0..8` bytes, CAN-FD up to `64` bytes when `Can_FD`/FD-enabled, 32 software acceptance filters, 1024-frame receive queue, `BusError` events with swallowed handler exceptions, idempotent dispose, and post-dispose `ObjectDisposedException`. No MCU GPIO bit-bang fallback. Live internal loopback with `can0` at classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75 (`fd on loopback on`) passed 17/17 checks (bus mapping, classic standard/extended/RTR echo, CAN-FD 64-byte echo, classic frame on FD bus, filter accept/reject, `BitRate` classic/FD toggle, dispose lifecycle); `can0` was restored to `DOWN`/`STOPPED`, loopback/FD off, MTU 16. External transceiver/two-node traffic remains open. |
-| OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, video nodes, USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features. SSID/MAC/address omitted. |
+| USB camera capture | Linux MPU/USB (V4L2/`uvcvideo`) | mock-tested; live-verified (MJPEG/JPEG only; camera controls open) | `LinuxUsbPhotoCamera : IPhotoCamera` reuses sibling `Meadow.Contracts` `IPhotoCamera` unchanged and captures via V4L2 streaming `open`/`ioctl`/`mmap`/`poll` P/Invoke (no auxiliary GStreamer/FFmpeg/`v4l2-ctl` tool, no MCU/Bridge RPC, no `Device.Capabilities` change). Enumerates formats, requires capture+streaming and `MJPG`/`JPEG` (explicit `NotSupportedException` for YUYV-only or non-capture nodes), validates SOI/EOI and trims trailing padding. Explicit missing-device (`FileNotFoundException`), permission (`UnauthorizedAccessException`), busy/timeout/ioctl (`IOException`/`TimeoutException`), and malformed-JPEG (`InvalidDataException`) errors. 21 unit tests cover constructor validation and JPEG payload extraction. Live 2026-12-30: `/dev/video0` captured 1280x720 MJPG -> 49,949-byte JPEG (valid 1280x720 JPEG, dim indoor scene with window/blinds observed); `/dev/video99` missing-node and `/dev/video1` metadata-node errors verified. Container access requires explicit `--device /dev/video0:/dev/video0:rwm` (no `--privileged`). |
+| OS-managed networking/Bluetooth/storage/media | OS-managed | documented; live topology probed | Wi-Fi `wlp3s0` connected/associated (`ath11k_pci`), Ethernet `end0` 2.5 GbE hardware with no carrier, Bluetooth `hci0` HCI/LMP 5.3 (Qualcomm) on UART, eMMC/storage, Iris VPU video nodes (`/dev/video32`/`33`), USB/HDMI/MIPI/audio/NVMe/services remain OS-managed and are not exposed as Meadow API features (USB UVC camera capture is the separate `LinuxUsbPhotoCamera` MPU path above; `/dev/video1` is camera metadata). SSID/MAC/address omitted. |
 
 ### Bridge availability and pinout
 
@@ -671,6 +735,33 @@ hardware-verified merely because mock tests pass.
   a live visual sweep observed uniform blue all-on, a visible grayscale-ramp
   gradient, and an unlit panel after clear/end. Exact orientation direction and
   per-level intensity linearity remain open checks.
+- **Fireworks matrix sample:** [`samples/ArduinoVentunoQFireworksMatrix/`](samples/ArduinoVentunoQFireworksMatrix/README.md),
+  its `deploy-ventunoq-fireworks-matrix.ps1` script, and its `applab/`
+  local-brick template. It builds a deterministic 305-frame
+  finale (8 x 13, 3-bit grayscale, 104-byte frames, levels 0-7) and loops until
+  `Ctrl+C`/`SIGTERM`, clearing/ending the matrix in `finally`; the frame delay
+  is configured with `MEADOW_FIREWORKS_FRAME_DELAY_MS` (default 50 ms). Live
+  2026-12-30: direct container deployment connected to `meadow/ventunoq/v1`
+  (Bridge Available, companion available), completed loop 1 and continued into
+  loop 2 until stopped, and the user confirmed the visible fireworks result
+  looks good. The `applab/` local-brick template was also started, built into a
+  Ventuno Q release archive, installed under the CLI releases directory, and
+  started from the release path with the same Bridge/fireworks logs before
+  being stopped.
+- **USB camera sample:** [`samples/ArduinoVentunoQUsbCamera/`](samples/ArduinoVentunoQUsbCamera/README.md)
+  with `deploy-ventunoq-usb-camera.ps1`. It reads
+  `MEADOW_CAMERA_DEVICE`/`MEADOW_CAMERA_OUTPUT`/`MEADOW_CAMERA_WIDTH`/`MEADOW_CAMERA_HEIGHT`
+  (defaults `/dev/video0`, `/tmp/ventunoq-camera.jpg`, `1280`, `720`), captures a
+  still JPEG through `LinuxUsbPhotoCamera`, writes it, and exits `1` with an
+  explicit error on failure. The deploy script requires `-Device`,
+  `-RemoteRoot`, and `-ContainerImage`, accepts optional `-CameraDevice`,
+  `-Width`, `-Height`, `-LocalOutputFile`, `-ContainerDotnet`, `-User`,
+  `-IdentityFile`, `-Dotnet`, and `-CleanRemote`, validates single-quote-safe
+  parameters, and mounts the camera node with
+  `--device <node>:<node>:rwm` plus the device-tree/router/app/output mounts
+  (no `--privileged`, no host .NET/`ip`/ARM64 library mounts). Live 2026-12-30:
+  captured a valid 1280x720 MJPEG-derived JPEG (49,949 bytes) on hardware and
+  verified explicit missing-device and metadata-node error paths.
 - **Relay + matrix sample:** [`samples/ArduinoVentunoQRelayMatrix/`](samples/ArduinoVentunoQRelayMatrix/README.md)
   and its `howto/` guide; deploy script `deploy-ventunoq-relay-matrix.ps1`.
   Preserves Qwiic bus `1`, `0x11` relay address, hold-5 s parity, local
@@ -692,7 +783,11 @@ hardware-verified merely because mock tests pass.
   `/var/run/arduino-router.sock`, and the staged app at `/app` (ro), plus
   `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and sample environment variables;
   `--entrypoint` is `-ContainerDotnet` and the image is `-ContainerImage`. No
-  `--privileged` flag or host `.NET`/`ip`/ARM64 library mounts are used. Sketch
+  `--privileged` flag or host `.NET`/`ip`/ARM64 library mounts are used. The
+  USB camera deploy script follows the same parameter/safety pattern, adds the
+  output-directory mount and an explicit
+  `--device <camera-node>:<camera-node>:rwm` mapping (default `/dev/video0`,
+  configurable with `-CameraDevice`), and has no sketch-deployment step. Sketch
   flashing invokes the installed `flash_sketch.cfg` directly with the verified
   variant/FQBN; the direct flash flow was verified live, and the same OpenOCD
   `flash_sketch.cfg` flash/reset recovered an unresponsive MCU/companion
@@ -713,11 +808,15 @@ hardware-verified merely because mock tests pass.
   daemon connection refused) while still reporting the correct board identity,
   pin count, Bridge state, and diagnostics completion.
 - **.NET runtime assumption:** host `.NET` and the stock App Lab Python image
-  lack .NET; host/stock App Lab `.NET` availability remains unresolved, so
-  deployment requires an approved runtime container/image providing the .NET 8
-  runtime passed with `-ContainerImage`/`-ContainerDotnet`. A runtime-only .NET 8
-  container image was verified live with the LED matrix sample in the root
-  container with the router socket and device-tree mounts.
+  lack .NET, and stock App Lab `.NET` availability remains unresolved. Two
+  verified deployment paths use a board container image providing the .NET 8
+  runtime: the direct container scripts (`-ContainerImage`/`-ContainerDotnet`)
+  and the App Lab local-brick sidecar template (`applab/` in the fireworks
+  sample, with the brick image set in `brick_compose.yaml`). A runtime-only
+  .NET 8 container image was verified live with the LED matrix sample in the
+  root container and with the fireworks sample both directly and as an App Lab
+  local brick sidecar (started from an app directory and from an installed
+  release archive).
 
 ## V2 implementation details
 
@@ -861,7 +960,53 @@ hardware-verified merely because mock tests pass.
 - OS-managed features (Wi-Fi/Ethernet networking, Bluetooth, USB host/device,
   HDMI/MIPI DSI, camera/media, audio, NVMe/storage, Linux services/permissions,
   App Lab container conventions) are documented as OS-managed and outside the
-  Meadow hardware API; no unsupported Meadow APIs are advertised.
+  Meadow hardware API; no unsupported Meadow APIs are advertised. USB UVC
+  camera still capture is additionally implemented as an explicit MPU V4L2
+  path (`LinuxUsbPhotoCamera`) and sample without changing `Device.Capabilities`
+  or adding MCU/Bridge RPCs.
+
+## USB camera capture (Linux MPU V4L2)
+
+- `Meadow.Linux/Hardware/Cameras/LinuxUsbPhotoCamera.cs` implements the
+  sibling `Meadow.Contracts` `IPhotoCamera` contract (`Task<byte[]>
+  CapturePhoto()`); no contract edits are needed and no Linux GStreamer, FFmpeg,
+  OpenCV, `v4l2-ctl`, or auxiliary capture tool is invoked.
+- The implementation opens the configured device path (default `/dev/video0`)
+  with `O_RDWR | O_NONBLOCK | O_CLOEXEC`, issues `VIDIOC_QUERYCAP`,
+  `VIDIOC_ENUM_FMT`, `VIDIOC_S_FMT`, `VIDIOC_REQBUFS`, `VIDIOC_QUERYBUF`,
+  `VIDIOC_QBUF`, `VIDIOC_STREAMON`, `poll`, `VIDIOC_DQBUF`, and
+  `VIDIOC_STREAMOFF`/`munmap`/`close` through libc P/Invoke. It requires a
+  capture+streaming device and an MJPEG (`MJPG`) or JPEG format; negotiated
+  dimensions/format and JPEG byte count are exposed as read-only properties.
+- MJPEG frames are returned as native JPEG bytes: the payload is checked for
+  SOI (`FF D8`) and the first EOI (`FF D9`), and trailing driver padding after
+  EOI is trimmed. Raw YUYV frames are not converted and are rejected with
+  explicit errors instead.
+- Explicit failure paths: missing device (`FileNotFoundException` with
+  container `--device` guidance), permission/operation-not-permitted
+  (`UnauthorizedAccessException` with `video` group guidance), busy
+  (`IOException`), non-capture metadata node / non-streaming device / no
+  MJPEG-JPEG format / non-MJPEG negotiated format (`NotSupportedException`),
+  ioctl/mmap/poll/dequeue failures (`IOException` with errno), 10-second frame
+  timeout (`TimeoutException`), and malformed JPEG payload
+  (`InvalidDataException`).
+- The camera is MPU/USB-owned: no MCU companion RPCs or Bridge changes are
+  involved, and `Device.Capabilities` is unchanged. In containers the V4L2
+  node must be granted explicitly (`--device /dev/video0:/dev/video0:rwm`),
+  using a root container or equivalent video-group/device-cgroup access; no
+  `--privileged` flag is used.
+- Camera device facts: the capture node is `/dev/video0`; `/dev/video1` is the
+  UVC metadata node; `/dev/video32`/`/dev/video33` are Qualcomm Iris VPU
+  mem2mem codec nodes, not cameras. Host `/dev/v4l/by-id`/`by-path` symlinks
+  point at `/dev/video0`; inside containers those symlinks are visible only if
+  mounted, so `MEADOW_CAMERA_DEVICE` accepts an explicit device path.
+- Limits/open checks: only MJPEG/JPEG still capture is implemented (no YUYV
+  conversion/encoding, PNG/BMP, video recording, multi-frame capture, or
+  camera control ioctls such as exposure/brightness/gain/focus); the captured
+  image uses default camera exposure and was dim; device-path resolution is
+  explicit rather than by-id auto-discovery; App Lab camera device passthrough
+  is not yet verified (the stock App Lab Python image lacks .NET, and the
+  verified direct container used `--device /dev/video0:/dev/video0:rwm`).
 
 ## Voltage-domain caveat
 
@@ -887,14 +1032,9 @@ behavior remains unverified.
 3. Complete live verification still open for SPI electrical/external checks beyond the verified D11↔D12 loopback,
    ADC/PWM electrical calibration, and timeout/disconnect/`1008`/`1009` error
    paths.
-4. Verify the Arduino App Lab/IDE-managed deployment flow. The root-container
-   runtime path is verified live with a runtime-only .NET 8 container image and
-   the router socket/device-tree mounts for the LED matrix, relay, diagnostics,
-   and harness; host `.NET` and stock App Lab
-   Python image `.NET` availability remain unresolved.
-5. Resolve the VENTUNO Q PWM header pin set and `D10`/`PC6`/`PG2` LED-pin
+4. Resolve the VENTUNO Q PWM header pin set and `D10`/`PC6`/`PG2` LED-pin
    conflicts.
-6. Verify Linux user-button edge/debounce behavior beyond the physically
+5. Verify Linux user-button edge/debounce behavior beyond the physically
    verified press/release through the readable `/dev/input/event0` (`gpio-keys`)
    path; the kernel `gpio-keys` driver owns `gpiochip2` line 79 (`Home Key`,
    active-low, `linux,code 0x66`, 60 ms debounce, wakeup) and line 69 (`Sleep
@@ -903,23 +1043,28 @@ behavior remains unverified.
    `EV_KEY code=102 (KEY_HOME) value=1` then `value=0` about 1.33 s later; the
    implementation treats line 79 as active-low per device tree, and the 60 ms
    debounce is device-tree-configured and not separately measured.
-7. Discover the complete 40-pin HAT pin/controller map and Bluetooth UART
+6. Discover the complete 40-pin HAT pin/controller map and Bluetooth UART
    conflict mapping; keep `HatHeader` APIs explicit unsupported/conflict errors
    until verified.
-8. Verify DAC calibrated voltage/DMM tolerance on `A0`/`A1` (ADC readback
+7. Verify DAC calibrated voltage/DMM tolerance on `A0`/`A1` (ADC readback
    tracking is verified; calibrated voltage is not). UART physical
    transmit/receive/loopback framing is now live-verified (115200 8N1,
    100-byte chunked, and 9600 7E2).
-9. Verify remaining visual details: McLed brightness/PWM capability and boot
+8. Verify remaining visual details: McLed brightness/PWM capability and boot
    state (illumination/color grouping/active-low on/off were observed in the
    slow sweep); LED matrix orientation direction and per-level intensity
    linearity (uniform all-on, gradient, and clear/off were observed); external
    relay contact continuity/load switching remains unverified beyond the
    observed relay switching and matrix digits `1`-`4`.
-10. Verify CAN-FD external bus behavior: internal SocketCAN loopback passed
-    17/17 with classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75,
-    then `can0` was restored to `DOWN`/`STOPPED`; transceiver/two-node traffic
-    and external CAN frames remain open.
+9. Verify CAN-FD external bus behavior: internal SocketCAN loopback passed
+   17/17 with classic 500 kbps/sample 0.875 and FD data 2 Mbps/dsample 0.75,
+   then `can0` was restored to `DOWN`/`STOPPED`; transceiver/two-node traffic
+   and external CAN frames remain open.
+10. USB camera follow-ups: evaluate YUYV -> RGB/JPEG conversion if raw formats
+    are required, camera control/exposure tuning for brighter captures,
+    multi-frame/video capture, by-id auto-resolution, and App Lab camera device
+    passthrough. MJPEG/JPEG still capture is live-verified, including explicit
+    missing-device and metadata-node errors; the captured image is dim.
 
 ## Related planning and reference files
 
@@ -930,9 +1075,16 @@ behavior remains unverified.
 - [`companion/ArduinoVentunoQMeadowBridge/README.md`](companion/ArduinoVentunoQMeadowBridge/README.md)
   — VENTUNO Q companion protocol, V1/V2 methods, error codes
   `1001`–`1012`, wiring/loopback notes, and dependency versions.
-- [`samples/ArduinoVentunoQLedMatrix/README.md`](samples/ArduinoVentunoQLedMatrix/README.md)
-  and [`samples/ArduinoVentunoQRelayMatrix/README.md`](samples/ArduinoVentunoQRelayMatrix/README.md)
-  — VENTUNO Q sample and deployment documentation (including `howto/` guides).
+- [`samples/ArduinoVentunoQLedMatrix/README.md`](samples/ArduinoVentunoQLedMatrix/README.md),
+  [`samples/ArduinoVentunoQRelayMatrix/README.md`](samples/ArduinoVentunoQRelayMatrix/README.md),
+  [`samples/ArduinoVentunoQFireworksMatrix/README.md`](samples/ArduinoVentunoQFireworksMatrix/README.md),
+  and [`samples/ArduinoVentunoQUsbCamera/README.md`](samples/ArduinoVentunoQUsbCamera/README.md)
+  - VENTUNO Q sample and deployment documentation (including `howto/` guides,
+  the fireworks `applab/` local-brick template, and the USB camera capture
+  sample/deploy script).
+- `Meadow.Linux/Hardware/Cameras/LinuxUsbPhotoCamera.cs` and
+  `tests/Meadow.Linux.Unit.Tests/LinuxUsbPhotoCameraTests.cs` — MPU V4L2 USB
+  camera capture implementation and unit tests.
 - [`samples/ArduinoVentunoQDiagnostics/`](samples/ArduinoVentunoQDiagnostics/)
   — VENTUNO Q diagnostics app.
 - `tests/Meadow.Linux.Unit.Tests/ArduinoVentunoQ*.cs` — VENTUNO Q board,
@@ -942,8 +1094,9 @@ behavior remains unverified.
   (14), `ArduinoVentunoQV2UserButtonTests.cs` (8),
   `ArduinoVentunoQV2HatHeaderTests.cs` (12), and
   `ArduinoVentunoQV2SocketCanTests.cs` (16), with
-  `ArduinoVentunoQV2TestFakes.cs` (full Linux unit suite: 466 passed / 0 failed
-  / 0 skipped; `Meadow.Linux` build with `-warnaserror` 0 warnings / 0 errors).
+  `ArduinoVentunoQV2TestFakes.cs`; `LinuxUsbPhotoCameraTests.cs` adds 21
+  camera tests (full Linux unit suite: 487 passed / 0 failed / 0 skipped;
+  `Meadow.Linux` build with `-warnaserror` 0 warnings / 0 errors).
 - [`arduino-uno-q.md`](arduino-uno-q.md) — UNO Q platform/capability
   documentation used as a structural template only; its protocol and pin facts
   do not apply to VENTUNO Q.

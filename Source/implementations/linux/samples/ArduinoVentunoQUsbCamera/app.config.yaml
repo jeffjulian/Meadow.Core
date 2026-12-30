@@ -1,0 +1,9 @@
+# Meadow application settings for the Arduino VENTUNO Q USB camera capture sample.
+
+Logging:
+    LogLevel:
+        # Trace, Debug, Information, Warning, or Error
+        Default: Information
+
+MeadowCloud:
+    Enabled: false

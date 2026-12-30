@@ -1,0 +1,3 @@
+id: fireworks-runtime
+name: VENTUNO Q Fireworks Runtime
+description: Runs the published Meadow VENTUNO Q fireworks matrix sample in a .NET 8 runtime container.

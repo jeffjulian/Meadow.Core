@@ -1,0 +1,9 @@
+# Meadow application settings for the Arduino VENTUNO Q fireworks matrix sample.
+
+Logging:
+    LogLevel:
+        # Trace, Debug, Information, Warning, or Error
+        Default: Information
+
+MeadowCloud:
+    Enabled: false

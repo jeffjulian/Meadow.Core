@@ -1,0 +1,6 @@
+name: VENTUNO Q Fireworks Matrix
+description: Runs the VENTUNO Q LED matrix fireworks sample as a local App Lab brick sidecar.
+icon: 🎆
+ports: []
+bricks:
+  - fireworks-runtime

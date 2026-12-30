@@ -1,0 +1,17 @@
+services:
+  fireworks:
+    # Replace <container-image> with a .NET 8 runtime image available on the board.
+    image: <container-image>
+    user: "1000:1000"
+    entrypoint:
+      - dotnet
+    command:
+      - /app/ArduinoVentunoQFireworksMatrix.dll
+    volumes:
+      - "./publish:/app:ro"
+      - "/sys/firmware/devicetree/base:/run/meadow/device-tree:ro"
+      - "/var/run/arduino-router.sock:/var/run/arduino-router.sock"
+    environment:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      MEADOW_DEVICETREE_PATH: /run/meadow/device-tree
+      MEADOW_FIREWORKS_FRAME_DELAY_MS: "50"
